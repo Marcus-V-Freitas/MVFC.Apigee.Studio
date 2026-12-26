@@ -77,10 +77,10 @@ Write `{{NAME}}` in the URL, headers or body, for example `Bearer {{API_TOKEN}}`
 3.  Click **Salvar**. The list next to **Variáveis** switches the environment in use.
 
 *   **Order**: environment in use, then **Globais**, then the environment variables of the operating system (read when the Studio starts).
-*   **Storage**: the values are encrypted in the data folder of your user, never in the collection file, which can be versioned. Each person defines their own. The eye icon hides a value on the screen. To use another file, set `HttpClient:VariablesFile`.
+*   **Storage**: the values are encrypted in the data folder of your user, never in the collection file, which can be versioned. Each person defines their own. The eye icon hides a value on the screen. To use another file, set `HttpClient:VariablesFile`. A value that cannot be decrypted, such as in a file copied from another machine, is kept in the file until you type another one.
 *   **Names**: letters, digits, `_`, `-` and `.`. If a variable has no value, nothing is sent.
 *   **Values**: write them without encoding. They are escaped inside JSON strings, in the value of a query parameter and in `application/x-www-form-urlencoded` bodies. A value can reference other variables.
-*   **Confirmation**: the first time in a session that variables of the operating system go to an address outside this machine, the Studio shows their names and the address. A collection received from someone else can reference any variable, so check them.
+*   **Confirmation**: the first time in a session that variables go to an address outside this machine, the Studio shows their names and the address. A collection received from someone else can reference any variable, so check them.
 
 > ⚠️ Anything typed directly in the headers or body is stored as plain text. The app keys synchronized from the emulator are also stored as plain text, in `test/developerapps.json` of the workspace.
 

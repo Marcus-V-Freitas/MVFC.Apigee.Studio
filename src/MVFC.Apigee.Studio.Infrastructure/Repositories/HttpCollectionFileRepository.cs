@@ -223,7 +223,7 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
     /// <summary>
     /// Written aside first: an interrupted write must not lose what was already saved.
     /// </summary>
-    private static async Task WriteAsync(string file, string content, CancellationToken ct)
+    internal static async Task WriteAsync(string file, string content, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temporaryFile = file + ".tmp";
@@ -260,7 +260,7 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A copy left behind does no harm: the collection is in its own file.
+            // A copy left behind does no harm: what was saved is in its own file.
         }
     }
 }

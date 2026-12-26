@@ -5,7 +5,7 @@ namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
 /// </summary>
 public partial class VariablesDialog : ComponentBase
 {
-    private readonly List<EnvironmentDraft> _drafts = [];
+    internal List<EnvironmentDraft> Drafts { get; } = [];
     private EnvironmentDraft _selected = new();
     private string? _error;
 
@@ -36,9 +36,9 @@ public partial class VariablesDialog : ComponentBase
     /// <inheritdoc/>
     protected override void OnInitialized()
     {
-        _drafts.Add(new() { Name = "Globais", Variables = ToDrafts(Settings.Globals) });
-        _drafts.AddRange(Settings.Environments.Select(e => new EnvironmentDraft { Id = e.Id, Name = e.Name, Variables = ToDrafts(e.Variables) }));
-        Select(_drafts.Find(d => string.Equals(d.Id, Settings.Active?.Id, StringComparison.Ordinal)) ?? _drafts[0]);
+        Drafts.Add(new() { Name = "Globais", Variables = ToDrafts(Settings.Globals) });
+        Drafts.AddRange(Settings.Environments.Select(e => new EnvironmentDraft { Id = e.Id, Name = e.Name, Variables = ToDrafts(e.Variables) }));
+        Select(Drafts.Find(d => string.Equals(d.Id, Settings.Active?.Id, StringComparison.Ordinal)) ?? Drafts[0]);
     }
 
     private void Select(EnvironmentDraft environment)
@@ -54,22 +54,22 @@ public partial class VariablesDialog : ComponentBase
     private void AddEnvironment()
     {
         var environment = new EnvironmentDraft { Id = Guid.NewGuid().ToString("N") };
-        _drafts.Add(environment);
+        Drafts.Add(environment);
         Select(environment);
     }
 
     private void RemoveEnvironment()
     {
-        _drafts.Remove(_selected);
-        Select(_drafts[0]);
+        Drafts.Remove(_selected);
+        Select(Drafts[0]);
     }
 
-    private async Task Save()
+    internal async Task Save()
     {
-        foreach (var draft in _drafts)
+        foreach (var draft in Drafts)
         {
             // Suggested names left blank are suggested again when needed.
-            draft.Variables.RemoveAll(v => v.Value.Length == 0 && (string.IsNullOrWhiteSpace(v.Name) || MissingNames.Contains(v.Name, StringComparer.Ordinal)));
+            draft.Variables.RemoveAll(v => v.Value.Length == 0 && v.UnreadableValue is null && (string.IsNullOrWhiteSpace(v.Name) || MissingNames.Contains(v.Name, StringComparer.Ordinal)));
             _error = Validate(draft);
             if (_error is null)
                 continue;
@@ -78,10 +78,10 @@ public partial class VariablesDialog : ComponentBase
             return;
         }
 
-        var activeId = _selected.Id ?? (_drafts.Exists(d => string.Equals(d.Id, Settings.ActiveId, StringComparison.Ordinal)) ? Settings.ActiveId : null);
+        var activeId = _selected.Id ?? (Drafts.Exists(d => string.Equals(d.Id, Settings.ActiveId, StringComparison.Ordinal)) ? Settings.ActiveId : null);
         await OnSave.InvokeAsync(new HttpVariableSettings(
-            ToVariables(_drafts[0]),
-            [.. _drafts.Skip(1).Select(d => new HttpEnvironment(d.Id!, d.Name.Trim(), ToVariables(d)))],
+            ToVariables(Drafts[0]),
+            [.. Drafts.Skip(1).Select(d => new HttpEnvironment(d.Id!, d.Name.Trim(), ToVariables(d)))],
             activeId));
     }
 
@@ -106,10 +106,10 @@ public partial class VariablesDialog : ComponentBase
         string.IsNullOrWhiteSpace(draft.Name) ? "(sem nome)" : draft.Name;
 
     private static List<VariableDraft> ToDrafts(IReadOnlyList<HttpVariable> variables) =>
-        [.. variables.Select(v => new VariableDraft { Name = v.Name, Value = v.Value, IsHidden = v.IsHidden })];
+        [.. variables.Select(v => new VariableDraft { Name = v.Name, Value = v.Value, IsHidden = v.IsHidden, UnreadableValue = v.IsUnreadable ? v.UnreadableValue : null })];
 
     private static List<HttpVariable> ToVariables(EnvironmentDraft draft) =>
-        [.. draft.Variables.Select(v => new HttpVariable(v.Name.Trim(), v.Value, v.IsHidden))];
+        [.. draft.Variables.Select(v => new HttpVariable(v.Name.Trim(), v.Value, v.IsHidden) { UnreadableValue = v.UnreadableValue })];
 
     private async Task HandleKey(KeyboardEventArgs e)
     {

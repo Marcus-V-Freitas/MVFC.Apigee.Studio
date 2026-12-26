@@ -13,7 +13,7 @@ public partial class ApiClient : ComponentBase, IDisposable
     /// <summary>
     /// Variables waiting for the user to allow them to be sent.
     /// </summary>
-    private VariablesApproval? _approval;
+    internal VariablesApproval? PendingApproval { get; private set; }
 
     /// <summary>
     /// List of HTTP headers to include in the request.
@@ -176,7 +176,7 @@ public partial class ApiClient : ComponentBase, IDisposable
     /// Sends the HTTP request using the configured method, URL, headers, and body.
     /// Updates the response fields with the result.
     /// </summary>
-    private async Task SendRequest()
+    internal async Task SendRequest()
     {
         if (string.IsNullOrWhiteSpace(_url))
             return;
@@ -190,7 +190,7 @@ public partial class ApiClient : ComponentBase, IDisposable
         {
             var (request, variables) = RequestComposer.Compose(_method, _url, _headers, IsBodyMethod(_method) ? _body : null, FindVariable);
             using var _ = request;
-            if (NeedsApproval(request, [.. variables.Where(v => _variables.Find(v) is null)]))
+            if (NeedsApproval(request, variables))
                 return;
 
             var sw = Stopwatch.StartNew();
@@ -230,7 +230,7 @@ public partial class ApiClient : ComponentBase, IDisposable
     }
 
     /// <summary>
-    /// Asks before the first time variables of the operating system go to another address: a collection
+    /// Asks before the first time variables go to another address: a collection
     /// received from someone else may reference any of them.
     /// </summary>
     private bool NeedsApproval(HttpRequestMessage request, IReadOnlyCollection<string> variables)
@@ -238,20 +238,20 @@ public partial class ApiClient : ComponentBase, IDisposable
         if (variables.Count == 0 || request.RequestUri is not { IsAbsoluteUri: true, IsLoopback: false } uri)
             return false;
 
-        var approval = new VariablesApproval($"{uri.Scheme}://{uri.Authority}", string.Join(", ", variables));
+        var approval = new VariablesApproval($"{uri.Scheme}://{uri.Authority}", string.Join(", ", variables.Order(StringComparer.Ordinal)));
         if (SessionState.Get<HashSet<VariablesApproval>>(ApprovalsKey)?.Contains(approval) == true)
             return false;
 
-        _approval = approval;
+        PendingApproval = approval;
         return true;
     }
 
-    private async Task ApproveAndSend()
+    internal async Task ApproveAndSend()
     {
-        if (_approval is not { } approval)
+        if (PendingApproval is not { } approval)
             return;
 
-        _approval = null;
+        PendingApproval = null;
         SessionState.Set<HashSet<VariablesApproval>>(ApprovalsKey, [.. SessionState.Get<HashSet<VariablesApproval>>(ApprovalsKey) ?? [], approval]);
         await SendRequest();
     }

@@ -19,4 +19,9 @@ internal sealed class VariableDraft
     /// The value is not shown on the screen.
     /// </summary>
     public bool IsHidden { get; set; }
+
+    /// <summary>
+    /// Encrypted text that could not be decrypted, used while no other value is typed.
+    /// </summary>
+    public string? UnreadableValue { get; init; }
 }

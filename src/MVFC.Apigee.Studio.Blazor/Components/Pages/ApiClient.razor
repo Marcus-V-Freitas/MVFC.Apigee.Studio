@@ -161,11 +161,11 @@
                      OnCancel="() => _editingVariables = false" />
 }
 
-@if (_approval is { } approval)
+@if (PendingApproval is { } approval)
 {
-    <PromptDialog Title="Enviar variáveis do sistema?"
+    <PromptDialog Title="Enviar variáveis?"
                   Message="@($"O valor de {approval.Variables} será enviado para {approval.Address}. Confirme apenas se você confia neste endereço.")"
                   ConfirmText="Enviar"
                   OnConfirm="ApproveAndSend"
-                  OnCancel="() => _approval = null" />
+                  OnCancel="() => PendingApproval = null" />
 }

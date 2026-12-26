@@ -3,7 +3,7 @@
         <h3>Variáveis</h3>
         <div class="variables-layout">
             <nav class="environments" aria-label="Ambientes">
-                @foreach (var environment in _drafts)
+                @foreach (var environment in Drafts)
                 {
                     <button type="button" class="environment @(environment == _selected ? "active" : "")" @key="environment" @onclick="() => Select(environment)">@TitleOf(environment)</button>
                 }
@@ -26,7 +26,7 @@
                     {
                         <div class="variable" @key="variable">
                             <input class="input" aria-label="Nome da variável" placeholder="NOME" autocomplete="off" spellcheck="false" @bind="variable.Name" @bind:event="oninput" />
-                            <input class="input" aria-label="Valor de @variable.Name" placeholder="Valor" autocomplete="off" spellcheck="false" type="@(variable.IsHidden ? "password" : "text")" @bind="variable.Value" @bind:event="oninput" />
+                            <input class="input" aria-label="Valor de @variable.Name" placeholder="@(variable.UnreadableValue is null ? "Valor" : "Não recuperado: digite outro valor")" autocomplete="off" spellcheck="false" type="@(variable.IsHidden ? "password" : "text")" @bind="variable.Value" @bind:event="oninput" />
                             <button type="button" class="variable-action" title="@(variable.IsHidden ? "Mostrar valor" : "Ocultar valor")" aria-label="@(variable.IsHidden ? "Mostrar valor" : "Ocultar valor") de @variable.Name" @onclick="() => variable.IsHidden = !variable.IsHidden"><Icon Name="@(variable.IsHidden ? "eye-off" : "eye")" /></button>
                             <button type="button" class="variable-action" title="Remover variável" aria-label="Remover variável @variable.Name" @onclick="() => _selected.Variables.Remove(variable)"><Icon Name="close" /></button>
                         </div>

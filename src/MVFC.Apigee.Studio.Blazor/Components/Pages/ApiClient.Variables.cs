@@ -25,13 +25,15 @@ public partial class ApiClient
     /// What was defined in the Studio comes before the variables of the operating system.
     /// </summary>
     private string? FindVariable(string name) =>
-        _variables.Find(name) ?? Environment.GetEnvironmentVariable(name);
+        _variables.Find(name) ?? (_variables.IsUnreadable(name) ? null : Environment.GetEnvironmentVariable(name));
 
     private async Task LoadVariables()
     {
         try
         {
             _variables = await VariableRepository.GetAsync();
+            if (string.Join(", ", _variables.UnreadableNames) is { Length: > 0 } names)
+                Toast.ShowWarning($"Não foi possível recuperar o valor de: {names}. Nada foi apagado; para substituir, digite outro valor em Variáveis.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

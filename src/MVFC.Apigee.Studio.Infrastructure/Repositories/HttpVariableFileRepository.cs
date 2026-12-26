@@ -53,7 +53,7 @@ public sealed class HttpVariableFileRepository(IConfiguration config, ISecretPro
         try
         {
             var stored = JsonSerializer.Deserialize<HttpVariableSettings>(await File.ReadAllTextAsync(file, ct), JsonOptions) ?? HttpVariableSettings.Empty;
-            return Convert(stored, value => protector.Unprotect(value) ?? string.Empty);
+            return Convert(stored, Decrypt);
         }
         catch (JsonException ex)
         {
@@ -61,15 +61,28 @@ public sealed class HttpVariableFileRepository(IConfiguration config, ISecretPro
         }
     }
 
-    private async Task SaveAsync(string file, HttpVariableSettings settings, CancellationToken ct)
+    private Task SaveAsync(string file, HttpVariableSettings settings, CancellationToken ct) =>
+        HttpCollectionFileRepository.WriteAsync(file, JsonSerializer.Serialize(Convert(settings, Encrypt), JsonOptions), ct);
+
+    private HttpVariable Decrypt(HttpVariable variable)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var temporaryFile = file + ".tmp";
-        await File.WriteAllTextAsync(temporaryFile, JsonSerializer.Serialize(Convert(settings, protector.Protect), JsonOptions), ct);
-        File.Move(temporaryFile, file, overwrite: true);
+        if (string.IsNullOrEmpty(variable.Value))
+            return variable with { Value = string.Empty };
+
+        return protector.Unprotect(variable.Value) is { } value
+            ? variable with { Value = value }
+            : variable with { Value = string.Empty, UnreadableValue = variable.Value };
     }
 
-    private static HttpVariableSettings Convert(HttpVariableSettings settings, Func<string, string> convert)
+    private HttpVariable Encrypt(HttpVariable variable)
+    {
+        if (variable.IsUnreadable)
+            return variable with { Value = variable.UnreadableValue! };
+
+        return variable.Value.Length == 0 ? variable : variable with { Value = protector.Protect(variable.Value) };
+    }
+
+    private static HttpVariableSettings Convert(HttpVariableSettings settings, Func<HttpVariable, HttpVariable> convert)
     {
         return new HttpVariableSettings(
             ConvertAll(settings.Globals),
@@ -77,6 +90,6 @@ public sealed class HttpVariableFileRepository(IConfiguration config, ISecretPro
             settings.ActiveId);
 
         IReadOnlyList<HttpVariable> ConvertAll(IReadOnlyList<HttpVariable>? variables) =>
-            [.. (variables ?? []).Select(v => v with { Value = string.IsNullOrEmpty(v.Value) ? string.Empty : convert(v.Value) })];
+            [.. (variables ?? []).Select(convert)];
     }
 }

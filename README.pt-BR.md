@@ -77,10 +77,10 @@ Escreva `{{NOME}}` na URL, nos headers ou no body, por exemplo `Bearer {{API_TOK
 3.  Clique em **Salvar**. A lista ao lado de **Variáveis** troca o ambiente em uso.
 
 *   **Ordem**: ambiente em uso, depois **Globais**, depois as variáveis de ambiente do sistema operacional (lidas quando o Studio inicia).
-*   **Onde ficam**: os valores são criptografados na pasta de dados do seu usuário, nunca no arquivo da coleção, que pode ser versionado. Cada pessoa define os seus. O ícone de olho oculta um valor na tela. Para usar outro arquivo, configure `HttpClient:VariablesFile`.
+*   **Onde ficam**: os valores são criptografados na pasta de dados do seu usuário, nunca no arquivo da coleção, que pode ser versionado. Cada pessoa define os seus. O ícone de olho oculta um valor na tela. Para usar outro arquivo, configure `HttpClient:VariablesFile`. Um valor que não puder ser descriptografado, como em um arquivo copiado de outra máquina, é mantido no arquivo até você digitar outro.
 *   **Nomes**: letras, números, `_`, `-` e `.`. Se uma variável estiver sem valor, nada é enviado.
 *   **Valores**: escreva-os sem codificação. Eles são escapados dentro de textos JSON, no valor de um parâmetro da query e em bodies `application/x-www-form-urlencoded`. Um valor pode citar outras variáveis.
-*   **Confirmação**: na primeira vez da sessão em que variáveis do sistema operacional vão para um endereço fora desta máquina, o Studio mostra os nomes e o endereço. Uma coleção recebida de outra pessoa pode citar qualquer variável, então confira.
+*   **Confirmação**: na primeira vez da sessão em que variáveis vão para um endereço fora desta máquina, o Studio mostra os nomes e o endereço. Uma coleção recebida de outra pessoa pode citar qualquer variável, então confira.
 
 > ⚠️ O que for digitado diretamente nos headers ou no body é gravado em texto puro. As chaves dos apps sincronizadas do emulador também ficam em texto puro, em `test/developerapps.json` do workspace.
 
