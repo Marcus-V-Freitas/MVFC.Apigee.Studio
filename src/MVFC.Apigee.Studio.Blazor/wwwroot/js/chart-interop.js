@@ -1,4 +1,13 @@
-window.renderAnalyticsChart = (canvasId, data) => {
+// Loaded on first use: only the Analytics tab needs it, and a slow CDN must not delay the application startup.
+let chartModule;
+const loadChart = () => {
+    chartModule ??= import('https://cdn.jsdelivr.net/npm/chart.js/auto/+esm').then(m => m.default);
+    chartModule.catch(() => { chartModule = undefined; });
+    return chartModule;
+};
+
+window.renderAnalyticsChart = async (canvasId, data) => {
+    const Chart = await loadChart();
     const ctx = document.getElementById(canvasId);
     if (!ctx) return;
 

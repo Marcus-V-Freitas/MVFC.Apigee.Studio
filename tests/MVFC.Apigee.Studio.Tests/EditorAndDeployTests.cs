@@ -83,7 +83,7 @@ public sealed class EditorAndDeployTests
         var messages = await useCase.ExecuteFullAsync(temp.Workspace, "local", analysis, TestContext.Current.CancellationToken);
 
         messages.Should().Contain(m => m.Contains("1 erro(s) de linting"));
-        await lint.DidNotReceiveWithAnyArgs().RunLintAsync(default!, default);
+        await lint.DidNotReceiveWithAnyArgs().RunLintAsync(default!, default, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -95,13 +95,52 @@ public sealed class EditorAndDeployTests
 
         await useCase.ExecuteFullAsync(temp.Workspace, "local", TestContext.Current.CancellationToken);
 
-        await lint.ReceivedWithAnyArgs(1).RunLintAsync(default!, default);
+        await lint.ReceivedWithAnyArgs(1).RunLintAsync(default!, default, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Deploy_WhenTheBundleFails_ReportsTheErrorAndCancelsTheLint()
+    {
+        using var temp = new TempWorkspace();
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+        emulator.DeployBundleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new HttpRequestException("boom")));
+        var lint = Substitute.For<IApigeeLintRunner>();
+        var lintToken = CancellationToken.None;
+        lint.RunLintAsync(Arg.Any<ApigeeWorkspace>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            lintToken = call.Arg<CancellationToken>();
+            await Task.Delay(Timeout.Infinite, lintToken);
+            return (IList<ApigeeLintResult>)[];
+        });
+
+        var act = () => CreateUseCase(emulator, temp, lint).ExecuteFullAsync(temp.Workspace, "local", TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<HttpRequestException>().WithMessage("boom");
+        lintToken.IsCancellationRequested.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Deploy_ListsTheLintWarningBeforeTheOtherMessages()
+    {
+        using var temp = new TempWorkspace();
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+        emulator.DeployTestDataAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new HttpRequestException("boom")));
+        IList<ApigeeLintResult> analysis = [new("a.xml", [new(1, 1, "error", 2)])];
+
+        var messages = await CreateUseCase(emulator, temp).ExecuteFullAsync(temp.Workspace, "local", analysis, TestContext.Current.CancellationToken);
+
+        messages.Should().HaveCount(3);
+        messages[0].Should().Contain("linting");
+        messages[1].Should().Contain("boom");
+        messages[2].Should().StartWith("[SUCCESS]");
     }
 
     private static IApigeeLintRunner CreateLint()
     {
         var lint = Substitute.For<IApigeeLintRunner>();
-        lint.RunLintAsync(Arg.Any<ApigeeWorkspace>(), Arg.Any<string?>()).Returns([]);
+        lint.RunLintAsync(Arg.Any<ApigeeWorkspace>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns([]);
         return lint;
     }
 

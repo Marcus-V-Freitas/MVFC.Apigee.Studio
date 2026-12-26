@@ -1,0 +1,159 @@
+<aside class="panel" aria-label="Coleções">
+    <header class="panel-header">
+        <h3>Coleções</h3>
+        <button class="icon-btn" title="Nova coleção" aria-label="Nova coleção" @onclick="() => _creating = true"><Icon Name="plus" /></button>
+        <button class="icon-btn" title="Abrir coleção existente" aria-label="Abrir coleção existente" @onclick="AskOpen"><Icon Name="folder" /></button>
+        <button class="icon-btn" title="Recolher tudo" aria-label="Recolher tudo" @onclick="_openCollections.Clear"><Icon Name="collapse" /></button>
+        <button class="icon-btn" title="Fechar painel" aria-label="Fechar painel" @onclick="OnClose"><Icon Name="close" /></button>
+    </header>
+
+    @if (Collections.Count == 0)
+    {
+        <div class="panel-empty">
+            <Icon Name="collection" Size="32" />
+            <strong>Nenhuma coleção ainda</strong>
+            <span>Monte uma requisição e clique em Salvar, ou comece criando uma coleção.</span>
+            <button class="btn btn-ghost btn-sm" @onclick="() => _creating = true">Nova coleção</button>
+            <button class="btn btn-ghost btn-sm" @onclick="AskOpen">Abrir coleção existente</button>
+        </div>
+    }
+    else
+    {
+        <label class="panel-search">
+            <Icon Name="search" Size="14" />
+            <input type="search" placeholder="Buscar nome ou URL" aria-label="Buscar nas coleções" @bind="_search" @bind:event="oninput" />
+        </label>
+
+        <div class="tree">
+            @foreach (var collection in Collections)
+            {
+                var requests = collection.Requests.Where(r => Matches(collection, r)).ToList();
+                if (IsSearching && requests.Count == 0)
+                {
+                    continue;
+                }
+
+                var open = IsSearching || _openCollections.Contains(collection.Id);
+                <section class="branch" @key="collection.Id">
+                    <div class="row collection" @oncontextmenu="e => OpenMenu(e, CollectionMenu(collection))" @oncontextmenu:preventDefault>
+                        <button class="row-main" aria-expanded="@(open ? "true" : "false")" title="@(collection.Location ?? collection.Name)" @onclick="() => ToggleCollection(collection.Id)">
+                            <span class="chevron @(open ? "open" : "")"><Icon Name="chevron" Size="14" /></span>
+                            <span class="row-name">@collection.Name</span>
+                            @if (collection.Location is not null)
+                            {
+                                <span class="link-icon @(collection.Error is null ? "" : "broken")"><Icon Name="link" Size="12" /></span>
+                            }
+                            <span class="row-count">@requests.Count</span>
+                        </button>
+                        <button class="icon-btn row-menu" title="Ações" aria-label="Ações da coleção @collection.Name" @onclick="e => OpenMenu(e, CollectionMenu(collection))"><Icon Name="more" /></button>
+                    </div>
+                    @if (open)
+                    {
+                        <div class="children">
+                            @if (collection.Error is not null)
+                            {
+                                <span class="hint error-text">@collection.Error<br />@collection.Location</span>
+                            }
+                            else
+                            {
+                                @FolderContent(collection, string.Empty, requests)
+                            }
+                        </div>
+                    }
+                </section>
+            }
+            @if (IsSearching && !Collections.Any(c => c.Requests.Any(r => Matches(c, r))))
+            {
+                <span class="hint">Nada encontrado para "@_search.Trim()"</span>
+            }
+        </div>
+    }
+</aside>
+
+@if (_menu is { } menu)
+{
+    <div class="ctx-backdrop" @onclick="CloseMenu" @oncontextmenu="CloseMenu" @oncontextmenu:preventDefault></div>
+    <div class="context-menu-wrapper" role="menu" style="@menu.Style">
+        @foreach (var item in menu.Items)
+        {
+            <button class="context-menu-btn @(item.Danger ? "btn-danger" : "")" role="menuitem" @onclick="() => RunMenu(item)">@item.Text</button>
+        }
+    </div>
+}
+
+@if (_prompt is { } prompt)
+{
+    <PromptDialog Title="@prompt.Title"
+                  Message="@prompt.Message"
+                  Label="@prompt.Label"
+                  Options="@prompt.Options"
+                  InitialValue="@prompt.Value"
+                  ConfirmText="@prompt.ConfirmText"
+                  OnConfirm="ConfirmPrompt"
+                  OnCancel="() => _prompt = null" />
+}
+
+@if (_creating)
+{
+    <NewCollectionDialog OnCreate="CreateCollection" OnCancel="() => _creating = false" />
+}
+
+@if (_path is { } path)
+{
+    <PathDialog Title="@path.Title"
+                PickFile="@path.PickFile"
+                InitialFolder="@path.InitialFolder"
+                OnConfirm="ConfirmPath"
+                OnCancel="() => _path = null" />
+}
+
+@code {
+    private RenderFragment FolderContent(RequestGroup collection, string parent, IReadOnlyList<SavedHttpRequest> requests) =>
+        @<text>
+            @{
+                var folders = collection.Folders
+                    .Where(f => FolderPath.ParentOf(f) == parent && (!IsSearching || requests.Any(r => FolderPath.IsInside(r.Folder, f))))
+                    .ToList();
+                var ownRequests = requests.Where(r => r.Folder == parent).ToList();
+            }
+            @foreach (var folder in folders)
+            {
+                var open = IsSearching || !_closedFolders.Contains((collection.Id, folder));
+                <div class="branch" @key="folder">
+                    <div class="row" @oncontextmenu="e => OpenMenu(e, FolderMenu(collection, folder))" @oncontextmenu:preventDefault>
+                        <button class="row-main" aria-expanded="@(open ? "true" : "false")" title="@FolderPath.Display(folder)" @onclick="() => ToggleFolder(collection.Id, folder)">
+                            <span class="chevron @(open ? "open" : "")"><Icon Name="chevron" Size="14" /></span>
+                            <span class="folder-icon"><Icon Name="folder" Size="14" /></span>
+                            <span class="row-name">@FolderPath.NameOf(folder)</span>
+                            <span class="row-count">@requests.Count(r => FolderPath.IsInside(r.Folder, folder))</span>
+                        </button>
+                        <button class="icon-btn row-menu" title="Ações" aria-label="Ações da pasta @FolderPath.NameOf(folder)" @onclick="e => OpenMenu(e, FolderMenu(collection, folder))"><Icon Name="more" /></button>
+                    </div>
+                    @if (open)
+                    {
+                        <div class="children">
+                            @FolderContent(collection, folder, requests)
+                        </div>
+                    }
+                </div>
+            }
+            @foreach (var request in ownRequests)
+            {
+                @RequestRow(collection, request)
+            }
+            @if (folders.Count == 0 && ownRequests.Count == 0)
+            {
+                <span class="hint">@(parent.Length == 0 ? "Coleção vazia" : "Pasta vazia")</span>
+            }
+        </text>;
+
+    private RenderFragment RequestRow(RequestGroup collection, SavedHttpRequest request) =>
+        @<div class="row request @(request.Id == ActiveRequestId ? "active" : "")" @key="request.Id"
+              @oncontextmenu="e => OpenMenu(e, RequestMenu(collection, request))" @oncontextmenu:preventDefault>
+            <button class="row-main" title="@request.Method @request.Url" @onclick="() => OnOpen.InvokeAsync(request)">
+                <span class="method method-@request.Method.ToLowerInvariant()">@(request.Method == "DELETE" ? "DEL" : request.Method)</span>
+                <span class="row-name">@request.Name</span>
+            </button>
+            <button class="icon-btn row-menu" title="Ações" aria-label="Ações de @request.Name" @onclick="e => OpenMenu(e, RequestMenu(collection, request))"><Icon Name="more" /></button>
+        </div>;
+}

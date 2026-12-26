@@ -29,15 +29,17 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     /// <summary>
     /// Gets the root directory for all workspaces, normalized because item paths are compared as text.
     /// </summary>
-    private string WorkspacesRoot
+    private string WorkspacesRoot => ResolveWorkspacesRoot(_config);
+
+    internal static string ResolveWorkspacesRoot(IConfiguration config)
     {
-        get
-        {
-            var configured = _config["WorkspacesRoot"];
-            return string.IsNullOrWhiteSpace(configured)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "apigee-workspaces")
-                : Path.TrimEndingDirectorySeparator(Path.GetFullPath(configured.Trim()));
-        }
+        var configured = config["WorkspacesRoot"];
+
+        // A path left by a Windows machine would become a folder called "C:\..." inside the application.
+        var isFromWindows = !OperatingSystem.IsWindows() && configured?.Trim() is [_, ':', ..];
+        return string.IsNullOrWhiteSpace(configured) || isFromWindows
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "apigee-workspaces")
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(configured.Trim()));
     }
 
     private string CustomWorkspacesFile =>
@@ -378,7 +380,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
 
     /// <inheritdoc/>
     public async Task<WorkspaceItem> LoadTreeAsync(ApigeeWorkspace workspace, CancellationToken ct = default) =>
-        await Task.Run(() => BuildItem(workspace.RootPath, workspace.RootPath), ct);
+        await Task.Run(() => BuildDirectory(new DirectoryInfo(workspace.RootPath), workspace.RootPath, "."), ct);
 
     /// <inheritdoc/>
     public async Task<string> ReadFileAsync(string absolutePath, CancellationToken ct = default) =>
@@ -708,28 +710,31 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         doc.Save(writer);
     }
 
-    private static WorkspaceItem BuildItem(string path, string rootPath)
+    private static WorkspaceItem BuildDirectory(DirectoryInfo directory, string path, string relativePath)
     {
-        var rel = Path.GetRelativePath(rootPath, path);
         var name = Path.GetFileName(path);
-
-        if (File.Exists(path))
-            return new WorkspaceItem(name, path, rel, WorkspaceItemType.File, []);
-
         var itemType = name.ToLowerInvariant() switch
         {
             "apiproxies" => WorkspaceItemType.ApiProxy,
             "sharedflows" => WorkspaceItemType.SharedFlow,
             "environments" => WorkspaceItemType.Environment,
-            "test" => WorkspaceItemType.Directory,
             _ => WorkspaceItemType.Directory,
         };
 
-        var children = Directory.GetFileSystemEntries(path)
-            .Where(p => !HiddenTreeFolders.Contains(Path.GetFileName(p), StringComparer.OrdinalIgnoreCase) || File.Exists(p))
-            .OrderBy(p => File.Exists(p) ? 1 : 0).ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .Select(c => BuildItem(c, rootPath)).ToList();
+        // The listing already tells files from folders: no extra disk access per entry.
+        var children = directory.EnumerateFileSystemInfos()
+            .Where(entry => entry is FileInfo || !HiddenTreeFolders.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(entry => entry is FileInfo).ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(entry =>
+            {
+                var childPath = Path.Combine(path, entry.Name);
+                var childRelative = string.Equals(relativePath, ".", StringComparison.Ordinal) ? entry.Name : Path.Combine(relativePath, entry.Name);
+                return entry is DirectoryInfo child
+                    ? BuildDirectory(child, childPath, childRelative)
+                    : new WorkspaceItem(entry.Name, childPath, childRelative, WorkspaceItemType.File, []);
+            })
+            .ToList();
 
-        return new WorkspaceItem(name, path, rel, itemType, children);
+        return new WorkspaceItem(name, path, relativePath, itemType, children);
     }
 }

@@ -52,7 +52,7 @@ public partial class Home : ComponentBase
     /// Application configuration.
     /// </summary>
     [Inject]
-    public required IConfiguration Config { get; set; }
+    public required IFolderBrowser Folders { get; set; }
 
     /// <summary>
     /// Toast notification service.
@@ -76,7 +76,7 @@ public partial class Home : ComponentBase
     /// </summary>
     protected override void OnInitialized()
     {
-        _workspacesRoot = Config["WorkspacesRoot"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "apigee-workspaces");
+        _workspacesRoot = Folders.WorkspacesFolder;
         _workspaces = [.. WorkspaceRepo.ListAll()];
     }
 

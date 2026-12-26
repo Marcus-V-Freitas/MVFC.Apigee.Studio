@@ -21,9 +21,23 @@ public static class TraceJsonParser
     /// Parses the root JSON element returned by GET /v1/emulator/trace/transactions
     /// and returns a list of <see cref="TraceTransaction"/>.
     /// </summary>
-    public static IReadOnlyList<TraceTransaction> ParseTransactions(JsonElement root)
+    public static IReadOnlyList<TraceTransaction> ParseTransactions(JsonElement root) =>
+        ParseTransactions(root, known: null, out _);
+
+    /// <summary>
+    /// Same as <see cref="ParseTransactions(JsonElement)"/>, but keeps the instances whose content did not change since the last answer.
+    /// </summary>
+    /// <param name="root">Root JSON element returned by the emulator.</param>
+    /// <param name="known">Transactions of the last answer, by content hash.</param>
+    /// <param name="parsed">Transactions of this answer, by content hash.</param>
+    public static IReadOnlyList<TraceTransaction> ParseTransactions(
+        JsonElement root,
+        IReadOnlyDictionary<string, TraceTransaction>? known,
+        out IReadOnlyDictionary<string, TraceTransaction> parsed)
     {
         var result = new List<TraceTransaction>();
+        var byContent = new Dictionary<string, TraceTransaction>(StringComparer.Ordinal);
+        parsed = byContent;
 
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("Messages", out var messages) ||
@@ -35,6 +49,14 @@ public static class TraceJsonParser
             if (!msg.TryGetProperty("point", out var pointArray))
                 continue;
 
+            var contentHash = Convert.ToHexString(SHA256.HashData(JsonMarshal.GetRawUtf8Value(msg)));
+            if (known is not null && known.TryGetValue(contentHash, out var unchanged))
+            {
+                byContent[contentHash] = unchanged;
+                result.Add(unchanged);
+                continue;
+            }
+
             var (points, verb, uri, statusCode, firstTs, lastTs) = ParsePoints(pointArray);
 
             var msgId = TryGetString(msg, "messageId");
@@ -45,7 +67,7 @@ public static class TraceJsonParser
                 msgId = string.Create(CultureInfo.InvariantCulture, $"{firstTs}_{uri.GetHashCode(StringComparison.Ordinal)}");
             }
 
-            result.Add(new TraceTransaction
+            var transaction = new TraceTransaction
             {
                 MessageId = msgId,
                 Application = application ?? string.Empty,
@@ -54,7 +76,9 @@ public static class TraceJsonParser
                 ResponseCode = int.TryParse(statusCode, CultureInfo.InvariantCulture, out var sc) ? sc : 0,
                 TotalTimeMs = lastTs > firstTs ? lastTs - firstTs : 0,
                 Points = points,
-            });
+            };
+            byContent[contentHash] = transaction;
+            result.Add(transaction);
         }
 
         return result;

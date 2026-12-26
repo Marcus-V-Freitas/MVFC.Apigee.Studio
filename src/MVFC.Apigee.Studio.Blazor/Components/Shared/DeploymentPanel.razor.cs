@@ -1,5 +1,7 @@
 namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
 
+using System.IO.Enumeration;
+
 /// <summary>
 /// Blazor component for deploying an Apigee workspace to the local Apigee Emulator.
 /// </summary>
@@ -102,15 +104,22 @@ public partial class DeploymentPanel : ComponentBase
         {
             if (Directory.Exists(Workspace.RootPath))
             {
-                _totalFiles = Directory.GetFiles(Workspace.RootPath, "*.*", SearchOption.AllDirectories)
-                    .Count(f => !IsIgnored(Path.GetRelativePath(Workspace.RootPath, f)));
+                var root = Workspace.RootPath;
+                _totalFiles = await Task.Run(() => CountFiles(root));
             }
         }
         catch { _totalFiles = 0; }
     }
 
-    private static bool IsIgnored(string relativePath) =>
-        relativePath.Split(Path.DirectorySeparatorChar)[..^1].Any(folder => IgnoredFolders.Contains(folder, StringComparer.OrdinalIgnoreCase));
+    /// <summary>
+    /// Counts the files without entering the ignored folders, which may hold thousands of entries.
+    /// </summary>
+    internal static int CountFiles(string root) =>
+        new FileSystemEnumerable<bool>(root, (ref FileSystemEntry _) => true, new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.None, IgnoreInaccessible = false })
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
+            ShouldRecursePredicate = (ref FileSystemEntry entry) => !IgnoredFolders.Contains(entry.FileName.ToString(), StringComparer.OrdinalIgnoreCase),
+        }.Count();
 
     /// <summary>
     /// Initiates deployment of the entire workspace.

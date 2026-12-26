@@ -7,27 +7,27 @@
     <base href="/" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="app.css?v=2" />
     <link rel="stylesheet" href="css/trace.css?v=2" />
-    <link href="MVFC.Apigee.Studio.Blazor.styles.css" rel="stylesheet">
+    <link href="MVFC.Apigee.Studio.Blazor.styles.css?v=2" rel="stylesheet">
     <link rel="stylesheet" href="css/editor.main.min.css" />
     <HeadOutlet @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />
 </head>
 <body data-enhance-nav="false">
     <Routes @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />
     <script src="js/lucide.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="js/loader.min.js"></script>
     <script src="_framework/blazor.web.js"></script>
-    <script src="js/monaco-interop.js?v=5"></script>
+    <script src="js/monaco-interop.js?v=6"></script>
     <script src="js/monaco-apigee-completions.js"></script>
     <script src="js/download-helper.js"></script>
-    <script src="js/chart-interop.js"></script>
+    <script src="js/chart-interop.js?v=2"></script>
     <script>
         window.initLucide = function() {
             if (typeof lucide !== 'undefined') {
                 lucide.createIcons();
+                document.querySelectorAll('svg[data-lucide]').forEach(icon => icon.removeAttribute('data-lucide'));
             }
         };
         document.addEventListener('DOMContentLoaded', window.initLucide);

@@ -26,7 +26,26 @@ public partial class FileExplorer : ComponentBase
     [Parameter]
     public EventCallback<bool> OnNewItem { get; set; }
 
-    private WorkspaceItem? FilteredTree => Filter(Tree);
+    private (WorkspaceItem? Tree, string Query) _filterKey = (null, string.Empty);
+
+    private WorkspaceItem? _filteredTree;
+
+    /// <summary>
+    /// Filtering creates new nodes: reuse them while the tree and the query are the same.
+    /// </summary>
+    private WorkspaceItem? FilteredTree
+    {
+        get
+        {
+            if (!ReferenceEquals(_filterKey.Tree, Tree) || !string.Equals(_filterKey.Query, SearchQuery, StringComparison.Ordinal))
+            {
+                _filterKey = (Tree, SearchQuery);
+                _filteredTree = Filter(Tree);
+            }
+
+            return _filteredTree;
+        }
+    }
 
     private async Task HandleSearchInput(ChangeEventArgs e)
     {

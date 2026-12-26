@@ -1,0 +1,22 @@
+.save-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.new-folder {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--color-primary);
+}
+
+.new-folder:hover {
+    text-decoration: underline;
+}
+
+.save-form .mt-2 {
+    margin-top: var(--space-2);
+}

@@ -15,10 +15,10 @@
 *   **Policies**: generate from templates and rename with automatic update of the endpoints that reference them.
 *   **Validation**: structural checks plus [apigeelint](https://github.com/apigee/apigeelint) (optional) in the editor and before each deploy.
 *   **Deploy**: preview of the issues and of the files changed since the last deploy. Errors block the deploy.
-*   **Test resources**: API products, developers and apps, sent along with the bundle.
-*   **Emulator**: start, stop and restart the container, waiting until it is ready to accept deployments.
+*   **Test resources**: API products, developers and apps, sent along with the bundle. The app keys are synced from the emulator when an app is created and after each deploy.
+*   **Emulator**: start, stop and restart the container, waiting until it is ready to accept deployments. The page keeps its data between visits; use **Refresh** to update it.
 *   **Policy Trace**: live capture, step-by-step inspection and export to JSON.
-*   **HTTP Client**: send requests to your proxies without leaving the Studio.
+*   **HTTP Client**: send requests to your proxies without leaving the Studio and save them in collections, with folders inside folders, stored wherever you choose.
 
 ---
 
@@ -46,6 +46,30 @@ The Studio controls the emulator through the Docker CLI and its HTTP API:
 *   **Single Bundle**: each deploy sends the whole workspace in one temporary zip file, removed afterwards.
 *   **Container**: the infrastructure layer runs the Docker CLI with exit-code validation. After a start, it checks the emulator until it answers, the container ends or the time limit is reached.
 *   **Workspace Structure**: `WorkspaceFileSystemRepository` accepts both the `apiproxies/` and `sharedflows/` layout and a single `apiproxy` or `sharedflowbundle` at the root.
+
+---
+
+## 📮 HTTP Client Collections
+
+In **Policy Trace → HTTP Client**, the panel on the right lists the saved requests by collection and folder (on smaller screens, open it with **Coleções**):
+
+*   **Save**: fill in the request and click **Salvar**. Choose a name, a collection and, if you want, a folder; a new collection, or a new folder inside any other, can be created right there. On a saved request, **Salvar** updates it and **Salvar como...** creates a copy.
+*   **Open**: click a request to load its method, URL, headers and body. If the current one has unsaved changes, the Studio asks before discarding them.
+*   **Find**: the search looks at the name, URL, method, folder and collection.
+*   **Organize**: the `⋯` menu of each item (or the right mouse button) creates folders and subfolders at any depth, renames, moves and deletes. Deleting a folder also deletes its subfolders and requests.
+
+### Where collections are stored
+By default, everything is in `.http-collections.json`, at the root of `WorkspacesRoot`. Each collection can instead have a file of its own in any folder of the machine where the Studio runs:
+
+*   **When creating**: click `+` and then **Escolher...** to pick or type the folder. Use full paths, such as `C:\Projects\collections` or `/home/you/collections`; `~` is the user folder. A missing folder is created.
+*   **Later**: `⋯` → **Mudar local...** moves the collection, and **Voltar ao local padrão** brings it back.
+*   **Existing file**: the folder button at the top of the panel opens a `.http-collection.json` file, such as one received from the team or from a repository. Postman files are not supported.
+
+**Remover da lista** never deletes a file you placed elsewhere. Deleting a collection kept in the default place deletes its requests. If a file is missing, for example on a disconnected drive, only that collection becomes unavailable.
+
+The files have the same format on Windows, Linux and macOS. Collections kept inside `WorkspacesRoot` are linked by relative path, so the whole folder can be moved to another machine; the others must be opened again there.
+
+> ⚠️ Headers and bodies are stored as plain text, including API keys and tokens. If the folder is a Git repository, add the files to `.gitignore` or remove the secrets before committing.
 
 ---
 
@@ -132,11 +156,12 @@ Settings in `src/MVFC.Apigee.Studio.Blazor/appsettings.json`:
 
 | Key | Purpose |
 | :--- | :--- |
-| `WorkspacesRoot` | Folder that holds the workspaces. **Change it to a folder on your machine.** When empty, uses `apigee-workspaces` in the user folder |
+| `WorkspacesRoot` | Folder that holds the workspaces and the HTTP Client collections. **Change it to a folder on your machine.** When empty, or when it is a Windows path on another system, uses `apigee-workspaces` in the user folder |
 | `ApigeeEmulator:BaseUrl` | Emulator management address (default `http://localhost:8080`) |
 | `ApigeeEmulator:Port` | Local port published for the management API (default `8080`); must match `BaseUrl` |
 | `ApigeeEmulator:Image` | Docker image suggested on the Emulator page |
 | `ApigeeEmulator:StartupTimeoutSeconds` | How long to wait for the emulator after a start (default `120`) |
+| `EmulatorRuntime:BaseUrl` | Address of the deployed proxies, suggested by the HTTP Client (default `http://localhost:8998`) |
 | `ApigeeTemplates:DefaultTargetUrl` | Target URL of newly created proxies |
 
 ### Tests

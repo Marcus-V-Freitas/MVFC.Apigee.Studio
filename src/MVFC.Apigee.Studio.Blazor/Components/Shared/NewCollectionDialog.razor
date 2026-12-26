@@ -1,0 +1,31 @@
+<div class="modal-backdrop-standard" @onclick="OnCancel" @onkeydown="HandleKey">
+    <div class="modal-card" role="dialog" aria-label="Nova coleção" @onclick:stopPropagation>
+        <h3>Nova coleção</h3>
+        <form class="collection-form" @onsubmit="Create">
+            <div>
+                <label for="collection-name">Nome</label>
+                <input id="collection-name" class="input" @ref="_focus" @bind="_name" @bind:event="oninput" autocomplete="off" />
+            </div>
+            <div>
+                <label>Local</label>
+                <div class="collection-place">
+                    <span title="@(_folder ?? Browser.WorkspacesFolder)">@(_folder ?? "Padrão (pasta dos workspaces)")</span>
+                    @if (_folder is not null)
+                    {
+                        <button type="button" class="btn btn-ghost btn-sm" @onclick="() => _folder = null">Usar padrão</button>
+                    }
+                    <button type="button" class="btn btn-ghost btn-sm" @onclick="() => _choosing = true">Escolher...</button>
+                </div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@string.IsNullOrWhiteSpace(_name)">Criar</button>
+                <button type="button" class="btn btn-ghost" @onclick="OnCancel">Cancelar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+@if (_choosing)
+{
+    <PathDialog Title="Onde salvar a coleção?" InitialFolder="@_folder" OnConfirm="Choose" OnCancel="() => _choosing = false" />
+}

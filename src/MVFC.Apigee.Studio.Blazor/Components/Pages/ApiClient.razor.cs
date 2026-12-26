@@ -83,11 +83,24 @@ public partial class ApiClient : ComponentBase, IDisposable
     public required SessionStateService SessionState { get; set; }
 
     /// <summary>
+    /// Saved requests.
+    /// </summary>
+    [Inject]
+    public required IHttpCollectionRepository CollectionRepository { get; set; }
+
+    /// <summary>
+    /// Toast service for notifications.
+    /// </summary>
+    [Inject]
+    public required ToastService Toast { get; set; }
+
+    /// <summary>
     /// Initializes the component by loading the default URL from configuration.
     /// </summary>
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        _url = Config["EmulatorRuntime:BaseUrl"] ?? new UriBuilder(Uri.UriSchemeHttp, "localhost", 8998, "/").ToString();
+        _url = DefaultUrl;
+        _baseline = Current();
 
         if (SessionState.Has("apiclient:url"))
         {
@@ -105,6 +118,18 @@ public partial class ApiClient : ComponentBase, IDisposable
             _responseBody = SessionState.Get<string>("apiclient:responseBody") ?? "";
             _responseTimeMs = SessionState.Get<long>("apiclient:responseTimeMs");
             _responseState = SessionState.Get<ResponseState>("apiclient:responseState");
+            _loaded = SessionState.Get<SavedHttpRequest>("apiclient:loaded");
+            _baseline = SessionState.Get<SavedHttpRequest>("apiclient:baseline") ?? _baseline;
+            _collectionId = SessionState.Get<string>("apiclient:collectionId");
+        }
+
+        try
+        {
+            ShowCollections(await CollectionRepository.GetAllAsync());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Toast.ShowError("Erro ao abrir as coleções: " + ex.Message);
         }
     }
 
@@ -148,40 +173,25 @@ public partial class ApiClient : ComponentBase, IDisposable
         if (string.IsNullOrWhiteSpace(_url))
             return;
 
+        var version = ++_requestVersion;
         _isLoading = true;
         _responseState = null;
         _responseBody = string.Empty;
 
         try
         {
-            using var request = new HttpRequestMessage(new HttpMethod(_method), _url);
-
-            if (IsBodyMethod(_method) && !string.IsNullOrWhiteSpace(_body))
-            {
-                request.Content = new StringContent(_body, Encoding.UTF8, "application/json");
-            }
-
-            foreach (var header in _headers.Where(h => !string.IsNullOrWhiteSpace(h.Key)))
-            {
-                if (header.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) && request.Content != null)
-                {
-                    // Replace defaults such as Content-Type instead of sending two values.
-                    request.Content.Headers.Remove(header.Key);
-                    request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
-                else
-                {
-                    request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
-            }
-
+            using var request = BuildRequest();
             var sw = Stopwatch.StartNew();
             using var client = HttpFactory.CreateClient("ApiClient");
             using var response = await client.SendAsync(request);
             sw.Stop();
 
+            var responseBody = await response.Content.ReadAsStringAsync();
+            if (version != _requestVersion)
+                return;
+
             _responseTimeMs = sw.ElapsedMilliseconds;
-            _responseBody = await response.Content.ReadAsStringAsync();
+            _responseBody = responseBody;
 
             _responseState = new ResponseState
             {
@@ -196,12 +206,44 @@ public partial class ApiClient : ComponentBase, IDisposable
         }
         catch (Exception ex)
         {
-            _responseBody = $"Error: {ex.Message}";
+            // When another request was opened meanwhile, this error does not belong on the screen.
+            if (version == _requestVersion)
+                _responseBody = $"Error: {ex.Message}";
         }
         finally
         {
-            _isLoading = false;
+            if (version == _requestVersion)
+                _isLoading = false;
         }
+    }
+
+    /// <summary>
+    /// Builds the HTTP request from the form.
+    /// </summary>
+    private HttpRequestMessage BuildRequest()
+    {
+        var request = new HttpRequestMessage(new HttpMethod(_method), _url);
+
+        if (IsBodyMethod(_method) && !string.IsNullOrWhiteSpace(_body))
+        {
+            request.Content = new StringContent(_body, Encoding.UTF8, "application/json");
+        }
+
+        foreach (var header in _headers.Where(h => !string.IsNullOrWhiteSpace(h.Key)))
+        {
+            if (header.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) && request.Content != null)
+            {
+                // Replace defaults such as Content-Type instead of sending two values.
+                request.Content.Headers.Remove(header.Key);
+                request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+            else
+            {
+                request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+
+        return request;
     }
 
     /// <summary>
@@ -264,6 +306,9 @@ public partial class ApiClient : ComponentBase, IDisposable
             SessionState.Set("apiclient:responseBody", _responseBody);
             SessionState.Set("apiclient:responseTimeMs", _responseTimeMs);
             SessionState.Set("apiclient:responseState", _responseState);
+            SessionState.Set("apiclient:loaded", _loaded);
+            SessionState.Set("apiclient:baseline", _baseline);
+            SessionState.Set("apiclient:collectionId", _collectionId);
         }
 
         _disposed = true;

@@ -1,0 +1,39 @@
+<div class="modal-backdrop-standard" @onclick="OnCancel" @onkeydown="HandleKey">
+    <div class="modal-card" role="dialog" aria-label="@Title" @onclick:stopPropagation>
+        <h3>@Title</h3>
+        @if (!string.IsNullOrEmpty(Message))
+        {
+            <p>@Message</p>
+        }
+        <form @onsubmit="Confirm">
+            @if (Label is not null)
+            {
+                <label for="prompt-value">@Label</label>
+                if (Options is null)
+                {
+                    <input id="prompt-value" class="input" @ref="_focus" @bind="_value" @bind:event="oninput" autocomplete="off" />
+                }
+                else
+                {
+                    <select id="prompt-value" class="input" @ref="_focus" @bind="_value">
+                        @foreach (var (value, text) in Options)
+                        {
+                            <option value="@value">@text</option>
+                        }
+                    </select>
+                }
+            }
+            <div class="form-actions mt-4">
+                @if (Label is null)
+                {
+                    <button type="submit" class="btn btn-error" @ref="_focus">@ConfirmText</button>
+                }
+                else
+                {
+                    <button type="submit" class="btn btn-primary" disabled="@(!CanConfirm)">@ConfirmText</button>
+                }
+                <button type="button" class="btn btn-ghost" @onclick="OnCancel">Cancelar</button>
+            </div>
+        </form>
+    </div>
+</div>

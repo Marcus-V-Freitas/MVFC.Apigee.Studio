@@ -21,6 +21,8 @@ global using MVFC.Apigee.Studio.Infrastructure.ExternalTools;
 global using MVFC.Apigee.Studio.Infrastructure.Services;
 global using Microsoft.Extensions.DependencyInjection;
 global using System.Diagnostics;
+global using System.Runtime.InteropServices;
+global using System.Security.Cryptography;
 global using System.Buffers;
 global using System.Net.Http;
 global using System.Net.Http.Headers;

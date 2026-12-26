@@ -77,7 +77,10 @@ public sealed class BundleSnapshotRepository : IBundleSnapshotRepository
     /// <summary>
     /// Calculates SHA256 hashes for all relevant files in the workspace bundle.
     /// </summary>
-    private static async Task<IReadOnlyDictionary<string, string>> CalculateHashesAsync(ApigeeWorkspace workspace, CancellationToken ct)
+    private static Task<IReadOnlyDictionary<string, string>> CalculateHashesAsync(ApigeeWorkspace workspace, CancellationToken ct) =>
+        Task.Run<IReadOnlyDictionary<string, string>>(() => CalculateHashes(workspace, ct), ct);
+
+    private static Dictionary<string, string> CalculateHashes(ApigeeWorkspace workspace, CancellationToken ct)
     {
         var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         const string searchPattern = "*.*";
@@ -92,8 +95,9 @@ public sealed class BundleSnapshotRepository : IBundleSnapshotRepository
 
             foreach (var file in Directory.EnumerateFiles(dirPath, searchPattern, SearchOption.AllDirectories))
             {
+                ct.ThrowIfCancellationRequested();
                 var relative = Path.GetRelativePath(workspace.RootPath, file);
-                hashes[relative] = await ComputeHashAsync(file, ct);
+                hashes[relative] = ComputeHash(file);
             }
         }
 
@@ -106,8 +110,9 @@ public sealed class BundleSnapshotRepository : IBundleSnapshotRepository
 
             foreach (var file in Directory.EnumerateFiles(flatDir, searchPattern, SearchOption.AllDirectories))
             {
+                ct.ThrowIfCancellationRequested();
                 var relative = Path.GetRelativePath(workspace.RootPath, file);
-                hashes[relative] = await ComputeHashAsync(file, ct);
+                hashes[relative] = ComputeHash(file);
             }
         }
 
@@ -117,11 +122,9 @@ public sealed class BundleSnapshotRepository : IBundleSnapshotRepository
     /// <summary>
     /// Computes the SHA256 hash of a file.
     /// </summary>
-    private static async Task<string> ComputeHashAsync(string filePath, CancellationToken ct)
+    private static string ComputeHash(string filePath)
     {
-        using var sha256 = System.Security.Cryptography.SHA256.Create();
-        await using var stream = File.OpenRead(filePath);
-        var hash = await sha256.ComputeHashAsync(stream, ct);
-        return Convert.ToHexString(hash);
+        using var stream = File.OpenRead(filePath);
+        return Convert.ToHexString(SHA256.HashData(stream));
     }
 }

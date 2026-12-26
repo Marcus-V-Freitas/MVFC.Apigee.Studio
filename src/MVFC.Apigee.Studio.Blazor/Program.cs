@@ -7,7 +7,9 @@ var builder = WebApplication.CreateBuilder(args);
 /// <summary>
 /// Adds Blazor server-side components and infrastructure services.
 /// </summary>
-builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+builder.Services.AddRazorComponents()
+                .AddInteractiveServerComponents()
+                .AddHubOptions(options => options.MaximumReceiveMessageSize = 10 * 1024 * 1024);
 builder.Services.AddInfrastructure(builder.Configuration);
 
 /// <summary>
@@ -61,7 +63,11 @@ var app = builder.Build();
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error");
 
-app.UseStaticFiles();
+// The browser checks for a newer file before using its copy. Without it, an update of the Studio kept showing old styles.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+});
 app.UseAntiforgery();
 
 

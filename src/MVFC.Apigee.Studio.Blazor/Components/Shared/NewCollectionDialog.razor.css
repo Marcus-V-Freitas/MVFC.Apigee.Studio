@@ -1,0 +1,23 @@
+.collection-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.collection-place {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+}
+
+.collection-place span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.collection-place .btn {
+    flex-shrink: 0;
+}

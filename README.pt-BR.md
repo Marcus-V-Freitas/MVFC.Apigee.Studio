@@ -15,10 +15,10 @@
 *   **Policies**: geração a partir de templates e renomeação com atualização automática dos endpoints que as referenciam.
 *   **Validação**: checagem estrutural e [apigeelint](https://github.com/apigee/apigeelint) (opcional) no editor e antes de cada deploy.
 *   **Deploy**: prévia dos problemas e dos arquivos alterados desde o último deploy. Erros bloqueiam o deploy.
-*   **Recursos de teste**: API products, developers e apps, enviados junto com o bundle.
-*   **Emulador**: start, stop e restart do container, com espera até ele estar pronto para receber deploys.
+*   **Recursos de teste**: API products, developers e apps, enviados junto com o bundle. As chaves dos apps são sincronizadas com o emulador ao criar um app e após cada deploy.
+*   **Emulador**: start, stop e restart do container, com espera até ele estar pronto para receber deploys. A página guarda os dados entre visitas; use **Refresh** para atualizar.
 *   **Policy Trace**: captura em tempo real, inspeção passo a passo e exportação em JSON.
-*   **HTTP Client**: envie requisições aos seus proxies sem sair do Studio.
+*   **HTTP Client**: envie requisições aos seus proxies sem sair do Studio e salve-as em coleções, com pastas dentro de pastas, guardadas onde você escolher.
 
 ---
 
@@ -46,6 +46,30 @@ O Studio controla o emulador pela CLI do Docker e pela API HTTP dele:
 *   **Bundle Único**: cada deploy envia o workspace inteiro em um único zip temporário, removido em seguida.
 *   **Container**: a camada de infraestrutura executa a CLI do Docker com validação do código de saída. Após um start, verifica o emulador até ele responder, o container encerrar ou o tempo limite acabar.
 *   **Estrutura do Workspace**: o `WorkspaceFileSystemRepository` aceita tanto o layout com `apiproxies/` e `sharedflows/` quanto um único `apiproxy` ou `sharedflowbundle` na raiz.
+
+---
+
+## 📮 Coleções do HTTP Client
+
+Em **Policy Trace → HTTP Client**, o painel à direita lista as requisições salvas por coleção e pasta (em telas menores, abra-o em **Coleções**):
+
+*   **Salvar**: preencha a requisição e clique em **Salvar**. Escolha o nome, a coleção e, se quiser, uma pasta; uma nova coleção, ou uma nova pasta dentro de qualquer outra, pode ser criada ali mesmo. Em uma requisição já salva, **Salvar** a atualiza e **Salvar como...** cria uma cópia.
+*   **Abrir**: clique em uma requisição para carregar método, URL, headers e body. Se a atual tiver alterações não salvas, o Studio pergunta antes de descartá-las.
+*   **Buscar**: a busca considera nome, URL, método, pasta e coleção.
+*   **Organizar**: o menu `⋯` de cada item (ou o botão direito do mouse) cria pastas e subpastas em qualquer nível, renomeia, move e exclui. Excluir uma pasta também exclui as subpastas e requisições dela.
+
+### Onde as coleções ficam
+Por padrão, tudo fica em `.http-collections.json`, na raiz do `WorkspacesRoot`. Cada coleção também pode ter um arquivo próprio em qualquer pasta da máquina onde o Studio roda:
+
+*   **Ao criar**: clique em `+` e em **Escolher...** para selecionar ou digitar a pasta. Use caminhos completos, como `C:\Projetos\colecoes` ou `/home/voce/colecoes`; `~` é a pasta do usuário. Se a pasta não existir, ela é criada.
+*   **Depois**: `⋯` → **Mudar local...** move a coleção, e **Voltar ao local padrão** a traz de volta.
+*   **Arquivo existente**: o botão de pasta no topo do painel abre um arquivo `.http-collection.json`, como um recebido do time ou de um repositório. Arquivos do Postman não são aceitos.
+
+**Remover da lista** nunca apaga um arquivo que você colocou em outro lugar. Excluir uma coleção guardada no local padrão apaga as requisições dela. Se um arquivo não for encontrado, por exemplo em um disco desconectado, só aquela coleção fica indisponível.
+
+Os arquivos têm o mesmo formato no Windows, Linux e macOS. Coleções dentro do `WorkspacesRoot` são ligadas por caminho relativo, então a pasta inteira pode ir para outra máquina; as demais precisam ser abertas de novo lá.
+
+> ⚠️ Headers e bodies são gravados em texto puro, inclusive chaves de API e tokens. Se a pasta for um repositório Git, inclua os arquivos no `.gitignore` ou remova os segredos antes de commitar.
 
 ---
 
@@ -132,11 +156,12 @@ Opções em `src/MVFC.Apigee.Studio.Blazor/appsettings.json`:
 
 | Chave | Finalidade |
 | :--- | :--- |
-| `WorkspacesRoot` | Pasta onde ficam os workspaces. **Troque por uma pasta da sua máquina.** Se vazia, usa `apigee-workspaces` na pasta do usuário |
+| `WorkspacesRoot` | Pasta onde ficam os workspaces e as coleções do HTTP Client. **Troque por uma pasta da sua máquina.** Se vazia, ou se for um caminho do Windows em outro sistema, usa `apigee-workspaces` na pasta do usuário |
 | `ApigeeEmulator:BaseUrl` | Endereço de gerenciamento do emulador (padrão `http://localhost:8080`) |
 | `ApigeeEmulator:Port` | Porta local publicada para a API de gerenciamento (padrão `8080`); deve coincidir com `BaseUrl` |
 | `ApigeeEmulator:Image` | Imagem Docker sugerida na página Emulator |
 | `ApigeeEmulator:StartupTimeoutSeconds` | Quanto tempo esperar pelo emulador após um start (padrão `120`) |
+| `EmulatorRuntime:BaseUrl` | Endereço dos proxies implantados, sugerido pelo HTTP Client (padrão `http://localhost:8998`) |
 | `ApigeeTemplates:DefaultTargetUrl` | URL de target dos proxies recém-criados |
 
 ### Testes

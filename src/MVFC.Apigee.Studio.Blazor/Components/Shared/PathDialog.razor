@@ -1,0 +1,47 @@
+<div class="modal-backdrop-standard path-backdrop" @onclick="OnCancel" @onclick:stopPropagation @onkeydown="HandleKey" @onkeydown:stopPropagation>
+    <div class="modal-card path-card" role="dialog" aria-label="@Title" @onclick:stopPropagation>
+        <h3>@Title</h3>
+        <form class="path-bar" @onsubmit="Go">
+            <button type="button" class="btn btn-ghost btn-sm" title="Pasta acima" aria-label="Pasta acima" disabled="@(_listing?.Parent is null)" @onclick="() => Open(_listing!.Parent!)"><Icon Name="up" /></button>
+            <input class="input" aria-label="Caminho" spellcheck="false" autocomplete="off" @ref="_focus" @bind="_path" @bind:event="oninput" />
+            <button type="submit" class="btn btn-ghost btn-sm">Ir</button>
+        </form>
+        <div class="path-shortcuts">
+            <button class="btn btn-ghost btn-sm" @onclick="() => Open(Browser.WorkspacesFolder)">Workspaces</button>
+            <button class="btn btn-ghost btn-sm" @onclick="() => Open(Browser.HomeFolder)">Pasta do usuário</button>
+            <button class="btn btn-ghost btn-sm" @onclick="() => Open(string.Empty)">Computador</button>
+        </div>
+        @if (_error is not null)
+        {
+            <p class="path-error" role="alert">@_error</p>
+        }
+        <div class="path-list">
+            @foreach (var folder in _listing?.Folders ?? [])
+            {
+                <button class="path-item" @key="folder" title="@folder" @onclick="() => Open(folder)"><Icon Name="folder" Size="14" /><span>@NameOf(folder)</span></button>
+            }
+            @if (PickFile)
+            {
+                foreach (var file in _listing?.Files ?? [])
+                {
+                    <button class="path-item file" @key="file" title="@file" @onclick="() => OnConfirm.InvokeAsync(file)"><Icon Name="collection" Size="14" /><span>@NameOf(file)</span></button>
+                }
+            }
+            @if (_listing is not null && _listing.Folders.Count == 0 && (!PickFile || _listing.Files.Count == 0))
+            {
+                <span class="path-empty">@(PickFile ? "Nenhuma pasta ou arquivo JSON aqui" : "Nenhuma subpasta aqui")</span>
+            }
+        </div>
+        <div class="form-actions">
+            @if (!PickFile)
+            {
+                <button class="btn btn-primary" disabled="@string.IsNullOrWhiteSpace(_path)" @onclick="Confirm">Usar esta pasta</button>
+            }
+            <button class="btn btn-ghost" @onclick="OnCancel">Cancelar</button>
+        </div>
+        @if (!PickFile)
+        {
+            <p class="path-hint">Se a pasta digitada não existir, ela será criada.</p>
+        }
+    </div>
+</div>

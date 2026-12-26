@@ -116,9 +116,9 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     private int _contentVersion;
 
     /// <summary>
-    /// Identifies the latest external lint run; results of older runs are discarded.
+    /// Cancels the external linter when a newer save replaces it or the page is closed.
     /// </summary>
-    private int _lintRun;
+    private readonly LatestRun _lintRun = new();
 
     /// <summary>
     /// Requests focus for the dialog input on the next render only.
@@ -592,11 +592,20 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         if (_workspace is null || !tab.FullPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             return;
 
-        var run = ++_lintRun;
-        var lintResults = await LintRunner.RunLintAsync(_workspace, tab.FullPath);
+        // Each run starts a Node.js process: end the previous one, its result would be ignored anyway.
+        var ct = _lintRun.Next();
+        IList<ApigeeLintResult> lintResults;
+        try
+        {
+            lintResults = await LintRunner.RunLintAsync(_workspace, tab.FullPath, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
 
         // Ignore results that no longer describe what is on screen.
-        if (run != _lintRun || EditorState.ActiveTab != tab || _editor is null ||
+        if (ct.IsCancellationRequested || EditorState.ActiveTab != tab || _editor is null ||
             !string.Equals(tab.Content, content, StringComparison.Ordinal))
             return;
 
@@ -668,6 +677,7 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         SessionState.Set($"{wsKey}:tabs", EditorState.OpenTabs.ToList());
         SessionState.Set($"{wsKey}:activeTab", activeTab?.FullPath);
         SessionState.Set($"{wsKey}:search", _searchQuery);
+        _lintRun.Dispose();
 
         if (activeTab is null || _editor is null)
             return;

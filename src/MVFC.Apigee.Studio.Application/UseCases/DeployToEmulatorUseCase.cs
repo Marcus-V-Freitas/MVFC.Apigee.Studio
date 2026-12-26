@@ -45,13 +45,27 @@ public sealed class DeployToEmulatorUseCase(
     {
         var messages = new List<string>();
 
-        await AddLintWarningAsync(workspace, lintResults, messages);
-        await DeployMainBundleAsync(workspace, environment, ct);
+        // The lint only adds a warning to the result: it runs while the bundle is being deployed.
+        using var lintCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var lintWarning = GetLintWarningAsync(workspace, lintResults, lintCts.Token);
+        try
+        {
+            await DeployMainBundleAsync(workspace, environment, ct);
 
-        // Give the emulator a moment to activate the proxy before deploying test resources
-        await Task.Delay(1000, ct);
+            // Give the emulator a moment to activate the proxy before deploying test resources
+            await Task.Delay(1000, ct);
 
-        await DeployTestResourcesAsync(workspace, messages, ct);
+            await DeployTestResourcesAsync(workspace, messages, ct);
+        }
+        catch
+        {
+            await lintCts.CancelAsync();
+            await lintWarning;
+            throw;
+        }
+
+        if (await lintWarning is { } warning)
+            messages.Insert(0, warning);
 
         messages.Add($"[SUCCESS] Proxy implantado com sucesso em '{environment}'.");
         return messages;
@@ -68,26 +82,17 @@ public sealed class DeployToEmulatorUseCase(
 
         CancellationToken ct = default)
     {
-        // 1. Structural Lint (fast)
-        var proxyNames = workspaceRepository.ListApiProxies(workspace);
-        var structuralIssues = new List<LintIssue>();
-        foreach (var proxyName in proxyNames)
-        {
-            var result = _bundleLinter.Lint(workspace.RootPath, proxyName);
-            structuralIssues.AddRange(result.Issues);
-        }
-        var structural = new LintResult(structuralIssues);
+        // Independent reads of the workspace: structural lint, apigeelint and the diff run at the same time.
+        var structural = Task.Run(() => LintStructure(workspace), ct);
+        var deep = lintRunner.RunLintAsync(workspace, ct: ct);
+        var diff = snapshotRepository.GetDiffAsync(workspace, ct);
+        await Task.WhenAll(structural, deep, diff);
 
-        // 2. Deep Lint (apigeelint)
-
-        var deep = await lintRunner.RunLintAsync(workspace);
-
-        // 3. Diff
-
-        var diff = await snapshotRepository.GetDiffAsync(workspace, ct);
-
-        return (structural, deep, diff);
+        return (await structural, await deep, await diff);
     }
+
+    private LintResult LintStructure(ApigeeWorkspace workspace) =>
+        new([.. workspaceRepository.ListApiProxies(workspace).SelectMany(proxyName => _bundleLinter.Lint(workspace.RootPath, proxyName).Issues)]);
 
     /// <summary>
     /// Gets a preview of what has changed since the last deployment.
@@ -100,21 +105,20 @@ public sealed class DeployToEmulatorUseCase(
         return await snapshotRepository.GetDiffAsync(workspace, ct);
     }
 
-    private async Task AddLintWarningAsync(ApigeeWorkspace workspace, IList<ApigeeLintResult>? lintResults, List<string> messages)
+    private async Task<string?> GetLintWarningAsync(ApigeeWorkspace workspace, IList<ApigeeLintResult>? lintResults, CancellationToken ct)
     {
         try
         {
-            lintResults ??= await lintRunner.RunLintAsync(workspace);
+            lintResults ??= await lintRunner.RunLintAsync(workspace, ct: ct);
             var errors = lintResults.SelectMany(r => r.Messages).Count(m => m.Severity == 2);
-            if (errors > 0)
-            {
-                messages.Add($"[WARNING] O bundle possui {errors.ToString(CultureInfo.InvariantCulture)} erro(s) de linting detectados pelo apigeelint.");
-            }
+            return errors > 0
+                ? $"[WARNING] O bundle possui {errors.ToString(CultureInfo.InvariantCulture)} erro(s) de linting detectados pelo apigeelint."
+                : null;
         }
         catch
         {
-            /* Ignore linting errors during deploy */
-
+            // Ignore linting errors during deploy
+            return null;
         }
     }
 

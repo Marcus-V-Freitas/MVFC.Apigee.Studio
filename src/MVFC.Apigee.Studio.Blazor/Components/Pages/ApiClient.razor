@@ -1,111 +1,134 @@
 @page "/api-client"
 @rendermode RenderMode.InteractiveServer
 
-<div class="card client-container">
-    <div class="request-line">
-        <select class="input method-select" @bind="_method">
-            <option value="GET">GET</option>
-            <option value="POST">POST</option>
-            <option value="PUT">PUT</option>
-            <option value="DELETE">DELETE</option>
-            <option value="PATCH">PATCH</option>
-        </select>
-        <input
-            class="input flex-1"
-            @bind="_url"
-            placeholder="http://localhost:8998/test/v1" />
-        <button
-            class="btn btn-primary"
-            @onclick="SendRequest"
-            disabled="@_isLoading">
-            @if (_isLoading)
+<div class="client @(_panelHidden ? "panel-hidden" : "") @(_drawerOpen ? "drawer-open" : "")">
+    <div class="client-main">
+        <header class="client-title">
+            <div class="client-name">
+                @if (LoadedPath is { } path)
+                {
+                    <span class="client-path" title="@path">@path</span>
+                }
+                <h3 title="@_loaded?.Name">@(_loaded?.Name ?? "Nova requisição")</h3>
+                @if (_loaded is not null && IsDirty)
+                {
+                    <span class="client-dirty">não salva</span>
+                }
+            </div>
+            <div class="client-actions">
+                <button class="btn btn-ghost btn-sm" @onclick="NewRequest"><Icon Name="plus" Size="14" />Nova</button>
+                @if (_loaded is not null)
+                {
+                    <button class="btn btn-ghost btn-sm" @onclick="SaveAs">Salvar como...</button>
+                }
+                <button class="btn btn-ghost btn-sm" @onclick="SaveRequest" disabled="@(_loaded is not null && !IsDirty)"><Icon Name="save" Size="14" />Salvar</button>
+                <button class="btn btn-ghost btn-sm open-panel" @onclick="ShowPanel"><Icon Name="panel" Size="14" />Coleções</button>
+            </div>
+        </header>
+
+        <form class="url-bar" @onsubmit="SendRequest">
+            <select class="method-select method-@_method.ToLowerInvariant()" aria-label="Método" @bind="_method">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="DELETE">DELETE</option>
+                <option value="PATCH">PATCH</option>
+            </select>
+            <input class="url-input" aria-label="URL" spellcheck="false" autocomplete="off" @bind="_url" placeholder="http://localhost:8998/test/v1" />
+            <button type="submit" class="btn btn-primary send" disabled="@_isLoading">
+                <Icon Name="send" Size="14" />
+                @(_isLoading ? "Enviando..." : "Enviar")
+            </button>
+        </form>
+
+        <section class="request" aria-label="Requisição">
+            <div class="tabs">
+                <button class="tab @(_showBody ? "" : "active")" @onclick="() => _showBody = false">Headers <span class="tab-count">@_headers.Count(h => !string.IsNullOrWhiteSpace(h.Key))</span></button>
+                <button class="tab @(_showBody ? "active" : "")" @onclick="() => _showBody = true">Body @if (IsBodyMethod(_method) && !string.IsNullOrWhiteSpace(_body)) { <span class="tab-dot" title="Com conteúdo"></span> }</button>
+            </div>
+
+            @if (!_showBody)
             {
-                <span>Enviando...</span>
+                <div class="headers">
+                    @foreach (var header in _headers)
+                    {
+                        <div class="header-row" @key="header">
+                            <input class="header-name" aria-label="Nome do header" @bind="header.Key" placeholder="Header" />
+                            <input class="header-value" aria-label="Valor do header" @bind="header.Value" placeholder="Valor" />
+                            <button class="header-remove" title="Remover header" aria-label="Remover header @header.Key" @onclick="() => RemoveHeader(header)"><Icon Name="close" Size="14" /></button>
+                        </div>
+                    }
+                    <button class="add-header" @onclick="AddHeader"><Icon Name="plus" Size="14" />Adicionar header</button>
+                </div>
+            }
+            else if (IsBodyMethod(_method))
+            {
+                <textarea class="body-input" aria-label="Body" spellcheck="false" @bind="_body" placeholder='{ "key": "value" }'></textarea>
             }
             else
             {
-                <span>&#10148; Send</span>
+                <p class="tab-hint">@_method não envia body. Escolha POST, PUT ou PATCH.</p>
             }
-        </button>
-    </div>
+        </section>
 
-    <div class="request-grid">
-        <div class="header-section">
-            <h3>Headers</h3>
-            @foreach (var header in _headers)
+        <section class="response" aria-label="Resposta" aria-live="polite">
+            @if (_responseState is { } state)
             {
-                <div class="header-row">
-                    <input
-                        class="input header-name"
-                        @bind="header.Key"
-                        placeholder="Header Name" />
-                        
-                    <input
-                        class="input header-value"
-                        @bind="header.Value"
-                        placeholder="Value" />
-                    <button
-                        class="btn btn-ghost btn-sm btn-danger"
-                        @onclick="() => RemoveHeader(header)">
-                        ✕
-                    </button>
+                <div class="tabs">
+                    <button class="tab @(_showResponseHeaders ? "" : "active")" @onclick="() => _showResponseHeaders = false">Resposta</button>
+                    <button class="tab @(_showResponseHeaders ? "active" : "")" @onclick="() => _showResponseHeaders = true">Headers</button>
+                    <div class="response-meta">
+                        <span class="status @(state.IsSuccessStatusCode ? "ok" : "fail")">@state.StatusCode @state.StatusName</span>
+                        <span>@_responseTimeMs ms</span>
+                    </div>
+                </div>
+                <pre class="response-content" tabindex="0">@(_showResponseHeaders ? state.HeadersString : _responseBody)</pre>
+            }
+            else if (_isLoading)
+            {
+                <div class="response-empty">Enviando...</div>
+            }
+            else if (!string.IsNullOrEmpty(_responseBody))
+            {
+                <div class="response-empty error-text">@_responseBody</div>
+            }
+            else
+            {
+                <div class="response-empty">
+                    <Icon Name="send" Size="28" />
+                    <span>Envie a requisição para ver a resposta aqui.</span>
                 </div>
             }
-            <button
-                class="btn btn-ghost btn-sm add-header-btn"
-@onclick="AddHeader">
-                + Add Header
-            </button>
-        </div>
+        </section>
+    </div>
 
-        @if (_method == "POST" || _method == "PUT" || _method == "PATCH")
-        {
-            <div class="body-section">
-                <h3>Body</h3>
-                <textarea
-                    class="input body-textarea"
-                    @bind="_body"
-                    placeholder='{ "key": "value" }'>
-                </textarea>
-            </div>
-        }
+    <div class="drawer-backdrop" @onclick="HidePanel"></div>
+    <div class="client-panel">
+        <CollectionsPanel Collections="_collections"
+                          @bind-SelectedId="_collectionId"
+                          ActiveRequestId="@_loaded?.Id"
+                          OnOpen="OpenRequest"
+                          OnEdit="EditRequest"
+                          OnChange="UpdateCollectionsAsync"
+                          OnClose="HidePanel" />
     </div>
 </div>
 
-@if (_responseState != null)
+@if (_saving is { } saving)
 {
-    <div class="card mt-4 response-card">
-        <div class="response-header">
-            <h3>Response</h3>
-            <div class="response-meta">
-                <span>
-                    Status:
-                    <strong class="@(_responseState.IsSuccessStatusCode ? "status-success" : "status-danger")">
-                        @_responseState.StatusCode @_responseState.StatusName
-                    </strong>
-                </span>
-                <span>
-                    Time: <strong>@_responseTimeMs ms</strong>
-                </span>
-            </div>
-        </div>
-
-        <div class="response-body-section">
-            <div class="response-headers-section">
-                <strong>Headers:</strong>
-                <pre class="response-headers-pre">@_responseState.HeadersString</pre>
-            </div>
-
-            <textarea
-                readonly
-                class="input response-textarea"
-                value="@_responseBody"></textarea>
-        </div>
-    </div>
+    <SaveRequestDialog Collections="[.. _collections.Where(c => c.Error is null)]"
+                       CollectionId="@_savingCollectionId"
+                       Name="@saving.Name"
+                       Folder="@saving.Folder"
+                       OnSave="ConfirmSave"
+                       OnCancel="() => _saving = null" />
 }
-else if (!_isLoading && !string.IsNullOrEmpty(_responseBody))
+
+@if (_afterDiscard is not null)
 {
-    <div class="card mt-4 response-card">
-        <p class="error-text">@_responseBody</p>
-    </div>
+    <PromptDialog Title="Descartar alterações?"
+                  Message="A requisição atual tem alterações que não foram salvas."
+                  ConfirmText="Descartar"
+                  OnConfirm="ConfirmDiscard"
+                  OnCancel="() => _afterDiscard = null" />
 }

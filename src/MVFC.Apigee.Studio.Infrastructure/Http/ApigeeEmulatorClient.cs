@@ -24,6 +24,11 @@ public sealed class ApigeeEmulatorClient(
     private readonly ILogger<ApigeeEmulatorClient> _logger = logger;
 
     /// <summary>
+    /// Last trace answer. The page polls every two seconds and the emulator always returns the whole session.
+    /// </summary>
+    private (string SessionId, byte[] Hash, IReadOnlyList<TraceTransaction> Transactions, IReadOnlyDictionary<string, TraceTransaction> ByContent)? _lastTrace;
+
+    /// <summary>
     /// Checks if the emulator is alive by calling health and version endpoints.
     /// </summary>
     public async Task<bool> IsAliveAsync(CancellationToken ct = default)
@@ -199,8 +204,15 @@ public sealed class ApigeeEmulatorClient(
             throw new HttpRequestException($"GetTraceTransactions falhou ({response.StatusCode}): {body}", inner: null, response.StatusCode);
         }
 
+        var hash = SHA256.HashData(await response.Content.ReadAsByteArrayAsync(ct));
+        var last = string.Equals(_lastTrace?.SessionId, sessionId, StringComparison.Ordinal) ? _lastTrace : null;
+        if (last is not null && hash.AsSpan().SequenceEqual(last.Value.Hash))
+            return last.Value.Transactions;
+
         var root = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
-        return TraceJsonParser.ParseTransactions(root);
+        var transactions = TraceJsonParser.ParseTransactions(root, last?.ByContent, out var byContent);
+        _lastTrace = (sessionId, hash, transactions, byContent);
+        return transactions;
     }
 
     /// <summary>
@@ -275,9 +287,17 @@ public sealed class ApigeeEmulatorClient(
 
         var outputTask = proc.StandardOutput.ReadToEndAsync(ct);
         var errorTask = proc.StandardError.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct);
-
-        return (proc.ExitCode, await outputTask, await errorTask);
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+            return (proc.ExitCode, await outputTask, await errorTask);
+        }
+        catch (OperationCanceledException)
+        {
+            // Nobody is waiting anymore: do not leave the docker process running in the background.
+            try { proc.Kill(entireProcessTree: true); } catch { /* The process may have just ended. */ }
+            throw;
+        }
     }
 
     /// <inheritdoc/>

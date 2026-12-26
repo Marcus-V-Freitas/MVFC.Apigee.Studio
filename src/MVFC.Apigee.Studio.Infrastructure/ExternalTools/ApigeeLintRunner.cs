@@ -6,14 +6,20 @@ namespace MVFC.Apigee.Studio.Infrastructure.ExternalTools;
 public sealed class ApigeeLintRunner : IApigeeLintRunner
 {
     /// <summary>
+    /// Uses at most a quarter of the processors, so the application stays responsive during the analysis.
+    /// </summary>
+    private static readonly int MaxParallelRuns = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
+
+    /// <summary>
     /// Runs the apigeelint tool on the specified workspace.
     /// </summary>
     /// <param name="workspace">The Apigee workspace.</param>
     /// <param name="filterFilePath">Optional path to filter results for a specific file.</param>
     /// <returns>A list of linting results.</returns>
-    public async Task<IList<ApigeeLintResult>> RunLintAsync(ApigeeWorkspace workspace, string? filterFilePath = null)
+    public async Task<IList<ApigeeLintResult>> RunLintAsync(ApigeeWorkspace workspace, string? filterFilePath = null, CancellationToken ct = default)
     {
-        var results = new List<ApigeeLintResult>();
+        IReadOnlyList<ApigeeLintResult>[] perBundle = [];
+        ApigeeLintResult? failure = null;
         try
         {
             var targetDirs = new List<string>();
@@ -31,44 +37,50 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
                 targetDirs.AddRange(ResolveProxyDirectories(workspace.RootPath).Distinct(StringComparer.OrdinalIgnoreCase));
             }
 
-            foreach (var proxyDir in targetDirs)
-            {
-                var currentDir = proxyDir;
-
-                // apigeelint works best when pointed at the directory CONTAINING apiproxy or sharedflowbundle
-                if (Path.GetFileName(currentDir).Equals("apiproxy", StringComparison.OrdinalIgnoreCase) ||
-                    Path.GetFileName(currentDir).Equals("sharedflowbundle", StringComparison.OrdinalIgnoreCase))
-                {
-                    currentDir = Path.GetDirectoryName(currentDir);
-                }
-
-                if (currentDir == null || !Directory.Exists(currentDir))
-                    continue;
-
-                var startInfo = CreateProcessStartInfo(workspace.RootPath, currentDir);
-                using var process = Process.Start(startInfo);
-                if (process == null)
-                    continue;
-
-                var (output, error, timedOut) = await ReadProcessOutputAsync(process);
-                var runError = HandleProcessExit(output, error, timedOut);
-                if (runError != null)
-                {
-                    results.Add(runError);
-                    continue;
-                }
-
-                var parsed = TryParseLintResults(output);
-                if (parsed != null)
-                    results.AddRange(parsed);
-            }
+            // Each bundle is an independent Node.js process of about one second.
+            perBundle = new IReadOnlyList<ApigeeLintResult>[targetDirs.Count];
+            await Parallel.ForAsync(0, targetDirs.Count, new ParallelOptions { MaxDegreeOfParallelism = MaxParallelRuns, CancellationToken = ct },
+                async (index, token) => perBundle[index] = await LintBundleAsync(workspace.RootPath, targetDirs[index], token));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            results.Add(new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"Unexpected error running apigeelint: {ex.Message}", 2)]));
+            failure = new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"Unexpected error running apigeelint: {ex.Message}", 2)]);
         }
+
+        // Same order as the bundles on disk, whichever finished first.
+        var results = perBundle.Where(r => r is not null).SelectMany(r => r).ToList();
+        if (failure is not null)
+            results.Add(failure);
 
         return FilterResults(results, filterFilePath);
+    }
+
+    /// <summary>
+    /// Runs apigeelint for a single bundle.
+    /// </summary>
+    private static async Task<IReadOnlyList<ApigeeLintResult>> LintBundleAsync(string rootPath, string bundleDir, CancellationToken ct)
+    {
+        var currentDir = bundleDir;
+
+        // apigeelint works best when pointed at the directory CONTAINING apiproxy or sharedflowbundle
+        if (Path.GetFileName(currentDir).Equals("apiproxy", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetFileName(currentDir).Equals("sharedflowbundle", StringComparison.OrdinalIgnoreCase))
+        {
+            currentDir = Path.GetDirectoryName(currentDir);
+        }
+
+        if (currentDir == null || !Directory.Exists(currentDir))
+            return [];
+
+        ct.ThrowIfCancellationRequested();
+        using var process = Process.Start(CreateProcessStartInfo(rootPath, currentDir));
+        if (process == null)
+            return [];
+
+        var (output, error, timedOut) = await ReadProcessOutputAsync(process, ct);
+        return HandleProcessExit(output, error, timedOut) is { } runError
+            ? [runError]
+            : TryParseLintResults(output) ?? [];
     }
 
     /// <summary>
@@ -182,16 +194,18 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
     /// <summary>
     /// Reads the output and error streams from the process asynchronously with a timeout.
     /// </summary>
-    private static async Task<(string output, string error, bool timedOut)> ReadProcessOutputAsync(Process process)
+    private static async Task<(string output, string error, bool timedOut)> ReadProcessOutputAsync(Process process, CancellationToken ct)
     {
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        var timeoutTask = Task.Delay(TimeSpan.FromSeconds(10));
+        // A cancelled token ends the wait below, which is the path that kills the process.
+        var outputTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var errorTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var timeoutTask = Task.Delay(TimeSpan.FromSeconds(10), ct);
         var completedTask = await Task.WhenAny(Task.WhenAll(outputTask, errorTask), timeoutTask);
 
         if (completedTask == timeoutTask)
         {
             try { process.Kill(entireProcessTree: true); } catch { /* Ignore errors during process termination */ }
+            ct.ThrowIfCancellationRequested();
             return (string.Empty, string.Empty, true);
         }
 

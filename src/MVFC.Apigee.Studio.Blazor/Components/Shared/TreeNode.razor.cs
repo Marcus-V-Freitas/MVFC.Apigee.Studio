@@ -67,6 +67,10 @@ public partial class TreeNode : ComponentBase
     /// </summary>
     private bool _expanded = true;
 
+    private WorkspaceItem? _lastItem;
+    private string? _lastSelectedFilePath;
+    private bool _renderPending;
+
     /// <summary>
     /// Gets the quick add category for the current item, or null if not supported.
     /// </summary>
@@ -76,7 +80,35 @@ public partial class TreeNode : ComponentBase
     /// <summary>
     /// Toggles the expanded/collapsed state of the node.
     /// </summary>
-    private void ToggleExpand() => _expanded = !_expanded;
+    private void ToggleExpand()
+    {
+        _expanded = !_expanded;
+        _renderPending = true;
+    }
+
+    /// <summary>
+    /// The page renders again on every edit; a node only changes with its item or when the selection enters or leaves it.
+    /// </summary>
+    protected override void OnParametersSet()
+    {
+        var selectionChanged = !string.Equals(_lastSelectedFilePath, SelectedFilePath, StringComparison.OrdinalIgnoreCase);
+        if (!ReferenceEquals(_lastItem, Item) || (selectionChanged && (Contains(_lastSelectedFilePath) || Contains(SelectedFilePath))))
+            _renderPending = true;
+
+        _lastItem = Item;
+        _lastSelectedFilePath = SelectedFilePath;
+    }
+
+    /// <inheritdoc/>
+    protected override bool ShouldRender()
+    {
+        var render = _renderPending;
+        _renderPending = false;
+        return render;
+    }
+
+    private bool Contains(string? path) =>
+        path?.StartsWith(Item.FullPath, StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>
     /// Handles the quick add action for the current item.

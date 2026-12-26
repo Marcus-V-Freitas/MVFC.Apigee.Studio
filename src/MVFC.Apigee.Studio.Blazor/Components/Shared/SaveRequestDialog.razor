@@ -1,0 +1,47 @@
+<div class="modal-backdrop-standard" @onclick="OnCancel" @onkeydown="HandleKey">
+    <div class="modal-card" role="dialog" aria-label="Salvar requisição" @onclick:stopPropagation>
+        <h3>Salvar requisição</h3>
+        <form class="save-form" @onsubmit="Save">
+            <div>
+                <label for="save-name">Nome</label>
+                <input id="save-name" class="input" @ref="_focus" @bind="_name" @bind:event="oninput" autocomplete="off" />
+            </div>
+            <div>
+                <label for="save-collection">Coleção</label>
+                <select id="save-collection" class="input" value="@_collectionId" @onchange="ChangeCollection">
+                    @foreach (var collection in Collections)
+                    {
+                        <option value="@collection.Id">@collection.Name</option>
+                    }
+                    <option value="@NewOption">+ Nova coleção...</option>
+                </select>
+                @if (IsNewCollection)
+                {
+                    <input class="input mt-2" aria-label="Nome da nova coleção" placeholder="Nome da nova coleção" @bind="_newCollection" @bind:event="oninput" />
+                }
+            </div>
+            <div>
+                <label for="save-folder">Pasta</label>
+                <select id="save-folder" class="input" @bind="_folder">
+                    <option value="">(sem pasta)</option>
+                    @foreach (var folder in GetFolders())
+                    {
+                        <option value="@folder">@FolderPath.Display(folder)</option>
+                    }
+                </select>
+                @if (_newFolder is null)
+                {
+                    <button type="button" class="new-folder" @onclick="() => _newFolder = string.Empty"><Icon Name="plus" Size="14" />@(_folder.Length == 0 ? "Nova pasta" : $"Nova pasta em {FolderPath.NameOf(_folder)}")</button>
+                }
+                else
+                {
+                    <input class="input mt-2" aria-label="Nome da nova pasta" placeholder="Nome da nova pasta" @bind="_newFolder" @bind:event="oninput" />
+                }
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@(!CanSave)">Salvar</button>
+                <button type="button" class="btn btn-ghost" @onclick="OnCancel">Cancelar</button>
+            </div>
+        </form>
+    </div>
+</div>

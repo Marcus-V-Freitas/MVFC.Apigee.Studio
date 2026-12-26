@@ -322,12 +322,22 @@ public partial class Trace : ComponentBase, IAsyncDisposable
     private async Task PollLoopAsync(CancellationToken ct)
     {
         var pollFailed = false;
+        IReadOnlyList<TraceTransaction>? lastTransactions = null;
 
         while (!ct.IsCancellationRequested && _session is not null)
         {
             try
             {
                 var txs = await Emulator.GetTraceTransactionsAsync(_session.SessionId, ct);
+
+                // The client returns the same list while nothing was captured: there is nothing new to draw.
+                if (!pollFailed && ReferenceEquals(txs, lastTransactions))
+                {
+                    await Task.Delay(2_000, ct);
+                    continue;
+                }
+
+                lastTransactions = txs;
                 _transactions = [.. txs.Where(t => !_clearedIds.Contains(t.MessageId))];
 
                 if (pollFailed)

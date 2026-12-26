@@ -4,7 +4,8 @@
 window.monacoInterop = (function () {
     'use strict';
 
-    const MONACO_PATH = '/js';
+    // Absolute URL: inside a web worker there is no page to resolve a relative path against.
+    const MONACO_PATH = new URL('js', document.baseURI).href;
     const _editors = {};
     const _observers = {};      // ResizeObservers por editor
     const _dirty = {};          // dirty-state por editor

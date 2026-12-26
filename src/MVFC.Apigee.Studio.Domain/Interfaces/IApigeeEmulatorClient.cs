@@ -54,6 +54,7 @@ public interface IApigeeEmulatorClient
     /// Retrieves the transactions captured so far for the active session.
     /// GET /v1/emulator/trace/transactions?sessionid={sessionId}
     /// Should be called in polling (~2 s) while the session is active.
+    /// Returns the same list instance while the emulator answer does not change.
     /// </summary>
     Task<IReadOnlyList<TraceTransaction>> GetTraceTransactionsAsync(string sessionId, CancellationToken ct = default);
 
