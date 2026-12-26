@@ -117,6 +117,12 @@ public partial class Trace : ComponentBase, IAsyncDisposable
     public required DeployToEmulatorUseCase DeployUseCase { get; set; }
 
     /// <summary>
+    /// What the Emulator page already loaded in this session.
+    /// </summary>
+    [Inject]
+    public required EmulatorViewCache EmulatorCache { get; set; }
+
+    /// <summary>
     /// Service for managing session state across navigations.
     /// </summary>
     [Inject]
@@ -236,6 +242,7 @@ public partial class Trace : ComponentBase, IAsyncDisposable
                 _isError = false;
                 StateHasChanged();
 
+                EmulatorCache.InvalidateData();
                 await DeployUseCase.ExecuteFullAsync(ws, _envName, ct);
                 await Task.Delay(500, ct);
                 _error = null;

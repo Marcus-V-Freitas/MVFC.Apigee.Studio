@@ -1,6 +1,7 @@
 @using System.Text.Json.Nodes
 @using MVFC.Apigee.Studio.Domain.Interfaces
 @inject IApigeeEmulatorClient EmulatorClient
+@inject EmulatorViewCache Cache
 @inject IJSRuntime JS
 
 <div class="card mt-4 emulator-state-viewer">
@@ -228,7 +229,10 @@
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadData();
+        if (Cache.LiveState is { } state)
+            (_deployments, _analytics, _products, _developers, _maps) = state;
+        else
+            await LoadData();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -254,9 +258,11 @@
             _products = await EmulatorClient.GetProductsAsync();
             _developers = await EmulatorClient.GetDevelopersAsync();
             _maps = await EmulatorClient.GetKeyValueMapsAsync();
+            Cache.LiveState = new EmulatorLiveState(_deployments, _analytics, _products, _developers, _maps);
         }
         catch (Exception ex)
         {
+            Cache.LiveState = null;
             _error = "Erro ao buscar dados do emulador: " + ex.Message;
         }
         finally

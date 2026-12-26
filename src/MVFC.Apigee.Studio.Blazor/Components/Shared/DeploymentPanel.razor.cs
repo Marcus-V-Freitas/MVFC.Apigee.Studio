@@ -32,6 +32,12 @@ public partial class DeploymentPanel : ComponentBase
     [Parameter]
     public int ContentVersion { get; set; }
 
+    /// <summary>
+    /// Raised after a deploy, which may have updated the app credentials in the workspace.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnDeployed { get; set; }
+
     private (ApigeeWorkspace? Workspace, int Version)? _loaded;
 
     /// <summary>
@@ -39,6 +45,12 @@ public partial class DeploymentPanel : ComponentBase
     /// </summary>
     [Inject]
     public required DeployToEmulatorUseCase DeployUseCase { get; set; }
+
+    /// <summary>
+    /// What the Emulator page already loaded in this session.
+    /// </summary>
+    [Inject]
+    public required EmulatorViewCache EmulatorCache { get; set; }
 
     /// <summary>
     /// Service for displaying toast notifications.
@@ -128,6 +140,7 @@ public partial class DeploymentPanel : ComponentBase
         _showPreview = false;
         if (Workspace is null) return;
         await RunDeploy(() => DeployUseCase.ExecuteFullAsync(Workspace, _deployEnv, _deepLint));
+        await OnDeployed.InvokeAsync();
         await RefreshDiff();
     }
 
@@ -164,6 +177,7 @@ public partial class DeploymentPanel : ComponentBase
         finally
         {
             _deploying = false;
+            EmulatorCache.InvalidateData();
             StateHasChanged();
         }
     }

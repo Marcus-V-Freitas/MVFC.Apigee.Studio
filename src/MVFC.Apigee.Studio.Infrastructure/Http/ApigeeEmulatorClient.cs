@@ -18,6 +18,7 @@ public sealed class ApigeeEmulatorClient(
     ILogger<ApigeeEmulatorClient> logger) : IApigeeEmulatorClient
 {
     private const string DefaultContainerName = "apigee-emulator";
+    private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(5);
     private readonly HttpClient _http = http;
     private readonly IConfiguration _config = config;
     private readonly ILogger<ApigeeEmulatorClient> _logger = logger;
@@ -29,12 +30,16 @@ public sealed class ApigeeEmulatorClient(
     {
         try
         {
-            using var r1 = await _http.GetAsync("/v1/emulator/healthz", ct);
+            // The port may accept connections and never answer (e.g., Docker is hung): do not wait for the client timeout.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(HealthTimeout);
+
+            using var r1 = await _http.GetAsync("/v1/emulator/healthz", timeout.Token);
 
             if (r1.IsSuccessStatusCode)
                 return true;
 
-            using var r2 = await _http.GetAsync("/v1/emulator/version", ct);
+            using var r2 = await _http.GetAsync("/v1/emulator/version", timeout.Token);
             return r2.IsSuccessStatusCode;
         }
         catch (Exception ex)

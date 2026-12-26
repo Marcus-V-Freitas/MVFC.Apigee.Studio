@@ -33,6 +33,7 @@ builder.Services.AddTransient<CreateWorkspaceUseCase>();
 builder.Services.AddTransient<DeployToEmulatorUseCase>();
 builder.Services.AddTransient<GeneratePolicyUseCase>();
 builder.Services.AddTransient<RenamePolicyUseCase>();
+builder.Services.AddTransient<SyncTestAppsUseCase>();
 builder.Services.AddTransient<WaitForEmulatorUseCase>();
 
 /// <summary>
@@ -46,6 +47,11 @@ builder.Services.AddScoped<SessionStateService>();
 /// Registers the proxy trace service as a singleton to persist across middleware requests.
 /// </summary>
 builder.Services.AddSingleton<IProxyTraceService, ProxyTraceService>();
+
+/// <summary>
+/// Registers the Emulator page data as a singleton so it survives browser reloads.
+/// </summary>
+builder.Services.AddSingleton<EmulatorViewCache>();
 
 var app = builder.Build();
 

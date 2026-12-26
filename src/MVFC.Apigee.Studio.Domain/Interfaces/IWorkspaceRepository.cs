@@ -99,6 +99,13 @@ public interface IWorkspaceRepository
     Task SaveTestResourcesAsync(ApigeeWorkspace workspace, TestResources resources, CancellationToken ct = default);
 
     /// <summary>
+    /// Writes the ID and most recent credential of each live app to the workspace app of the same name.
+    /// Everything else in the file is preserved.
+    /// </summary>
+    /// <returns>The number of workspace apps that have a live credential.</returns>
+    Task<int> SaveAppCredentialsAsync(ApigeeWorkspace workspace, IReadOnlyList<DeveloperApp> liveApps, CancellationToken ct = default);
+
+    /// <summary>
     /// Builds a ZIP archive of the test resources bundle (products, developers, apps).
     /// </summary>
     Task<string> BuildTestBundleZipAsync(ApigeeWorkspace workspace, CancellationToken ct = default);

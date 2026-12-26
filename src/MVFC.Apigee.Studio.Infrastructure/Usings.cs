@@ -1,3 +1,4 @@
+global using System.Text.Json.Nodes;
 global using MVFC.Apigee.Studio.Domain.Interfaces;
 global using MVFC.Apigee.Studio.Infrastructure.Logs;
 global using Microsoft.Extensions.Logging;

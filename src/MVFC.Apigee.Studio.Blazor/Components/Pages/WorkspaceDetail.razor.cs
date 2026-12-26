@@ -247,6 +247,21 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Shows the credentials a deploy wrote to the workspace, keeping unsaved edits.
+    /// </summary>
+    private async Task HandleDeployed()
+    {
+        if (_workspace is null) return;
+
+        var path = Path.Combine(_workspace.RootPath, "test", "developerapps.json");
+        var isOpenAndClean = EditorState.OpenTabs.Any(t => !t.IsDirty && string.Equals(t.FullPath, path, StringComparison.OrdinalIgnoreCase));
+        if (isOpenAndClean && File.Exists(path))
+            EditorState.SyncTabContent(path, await WorkspaceRepo.ReadFileAsync(path));
+
+        await RefreshTree();
+    }
+
     // Switching tabs recreates the editor (its @key is the file path), so only a render is needed here.
     private void HandleTabsChanged() => _ = InvokeAsync(StateHasChanged);
 

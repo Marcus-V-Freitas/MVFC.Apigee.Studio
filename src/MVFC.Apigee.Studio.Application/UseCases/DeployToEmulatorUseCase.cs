@@ -10,6 +10,7 @@ public sealed class DeployToEmulatorUseCase(
     IBundleSnapshotRepository snapshotRepository,
     IApigeeLintRunner lintRunner,
     IBundleLinter bundleLinter,
+    SyncTestAppsUseCase syncTestApps,
     ILogger<DeployToEmulatorUseCase> logger)
 {
     private readonly ILogger<DeployToEmulatorUseCase> _logger = logger;
@@ -135,22 +136,25 @@ public sealed class DeployToEmulatorUseCase(
 
     private async Task DeployTestResourcesAsync(ApigeeWorkspace workspace, List<string> messages, CancellationToken ct)
     {
-        string? testZipPath = null;
         try
         {
-            testZipPath = await workspaceRepository.BuildTestBundleZipAsync(workspace, ct);
             _logger.LogDeployingTestResources();
-            await emulatorClient.DeployTestDataAsync(testZipPath, ct);
+            await syncTestApps.PublishAsync(workspace, ct);
             _logger.LogTestResourcesDeployed();
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             messages.Add($"[WARNING] Falha ao enviar recursos de teste: {ex.Message}");
+            return;
         }
-        finally
+
+        try
         {
-            if (testZipPath is not null && File.Exists(testZipPath))
-                File.Delete(testZipPath);
+            await syncTestApps.SyncAsync(workspace, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            messages.Add($"[WARNING] Falha ao sincronizar as chaves dos apps: {ex.Message}");
         }
     }
 }

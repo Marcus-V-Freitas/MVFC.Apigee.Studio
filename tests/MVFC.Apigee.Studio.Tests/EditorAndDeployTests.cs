@@ -109,6 +109,7 @@ public sealed class EditorAndDeployTests
     {
         lint ??= CreateLint();
         return new DeployToEmulatorUseCase(
-            emulator, temp.Repository, new BundleSnapshotRepository(), lint, new BundleLinter(), NullLogger<DeployToEmulatorUseCase>.Instance);
+            emulator, temp.Repository, new BundleSnapshotRepository(), lint, new BundleLinter(),
+            new SyncTestAppsUseCase(emulator, temp.Repository), NullLogger<DeployToEmulatorUseCase>.Instance);
     }
 }

@@ -84,7 +84,7 @@ else
                    OnClose="CloseQuickAdd"
                    OnItemCreated="OnItemCreated" />
 
-    <DeploymentPanel Workspace="_workspace" ContentVersion="_contentVersion" />
+    <DeploymentPanel Workspace="_workspace" ContentVersion="_contentVersion" OnDeployed="HandleDeployed" />
     <TestResourcesPanel Workspace="_workspace" ContentVersion="_contentVersion" OnResourcesChanged="RefreshTree" />
 
     @if (_showNewItem)

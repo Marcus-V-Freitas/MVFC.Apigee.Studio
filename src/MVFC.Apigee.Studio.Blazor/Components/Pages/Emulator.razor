@@ -14,7 +14,7 @@
     <div class="form-grid">
         <div class="form-field">
             <label>Imagem Docker</label>
-            <input class="input" @bind="_image" list="emulator-images" placeholder="gcr.io/apigee-release/hybrid/apigee-emulator:latest" />
+            <input class="input" @bind="Image" list="emulator-images" placeholder="gcr.io/apigee-release/hybrid/apigee-emulator:latest" />
         </div>
         <div class="form-field">
             <label class="hidden-label">Actions</label>
@@ -26,12 +26,12 @@
         </div>
     </div>
 
-    @if (_alive && !string.IsNullOrEmpty(_runningImage) && !string.Equals(_image, _runningImage, StringComparison.OrdinalIgnoreCase))
+    @if (_alive && !string.IsNullOrEmpty(_runningImage) && !string.Equals(Image, _runningImage, StringComparison.OrdinalIgnoreCase))
     {
         <div class="divergence-warning mt-4">
             <i data-lucide="alert-triangle"></i>
             <span>
-                A imagem selecionada (<code>@_image</code>) é diferente da que está rodando (<code>@_runningImage</code>). 
+                A imagem selecionada (<code>@Image</code>) é diferente da que está rodando (<code>@_runningImage</code>). 
                 Clique em <strong>Restart</strong> para sincronizar.
             </span>
         </div>
@@ -84,11 +84,11 @@
     <div class="form-grid">
         <div class="form-field">
             <label>ZIP file path</label>
-            <input class="input" @bind="_zipPath" placeholder="C:/tmp/my-proxy.zip" />
+            <input class="input" @bind="ZipPath" placeholder="C:/tmp/my-proxy.zip" />
         </div>
         <div class="form-field">
             <label>Environment</label>
-            <input class="input" @bind="_env" placeholder="local" />
+            <input class="input" @bind="DeployEnvironment" placeholder="local" />
         </div>
     </div>
 

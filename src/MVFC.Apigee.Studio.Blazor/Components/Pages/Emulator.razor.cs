@@ -37,12 +37,20 @@ public partial class Emulator : ComponentBase, IDisposable
     /// <summary>
     /// Path to the ZIP bundle to deploy.
     /// </summary>
-    private string _zipPath = string.Empty;
+    private string ZipPath
+    {
+        get => EmulatorCache.ZipPath;
+        set => EmulatorCache.ZipPath = value;
+    }
 
     /// <summary>
     /// Target environment for deployment (e.g., "local").
     /// </summary>
-    private string _env = "local";
+    private string DeployEnvironment
+    {
+        get => EmulatorCache.DeployEnvironment;
+        set => EmulatorCache.DeployEnvironment = value;
+    }
 
     /// <summary>
     /// Indicates if a deployment is currently in progress.
@@ -62,7 +70,11 @@ public partial class Emulator : ComponentBase, IDisposable
     /// <summary>
     /// The Docker image currently selected for the emulator.
     /// </summary>
-    private string _image = string.Empty;
+    private string Image
+    {
+        get => EmulatorCache.SelectedImage ?? string.Empty;
+        set => EmulatorCache.SelectedImage = value;
+    }
 
     /// <summary>
     /// List of available Docker images for the emulator.
@@ -108,10 +120,10 @@ public partial class Emulator : ComponentBase, IDisposable
     public required IConfiguration Config { get; set; }
 
     /// <summary>
-    /// Service for managing session state across navigations.
+    /// What the Emulator page already loaded in this session.
     /// </summary>
     [Inject]
-    public required SessionStateService SessionState { get; set; }
+    public required EmulatorViewCache EmulatorCache { get; set; }
 
     /// <summary>
     /// Service for displaying toast notifications.
@@ -139,22 +151,20 @@ public partial class Emulator : ComponentBase, IDisposable
     }
 
     /// <summary>
-    /// Loads emulator configuration, available images, and checks emulator status on initialization.
+    /// Loads emulator configuration. Images and status are queried only when the app has not loaded them yet.
     /// </summary>
     protected override async Task OnInitializedAsync()
     {
         _baseUrl = Config["ApigeeEmulator:BaseUrl"] ?? new UriBuilder(Uri.UriSchemeHttp, "localhost", 8080).ToString();
-        _image = Config["ApigeeEmulator:Image"] ?? "gcr.io/apigee-release/hybrid/apigee-emulator:latest";
+        EmulatorCache.SelectedImage ??= Config["ApigeeEmulator:Image"] ?? "gcr.io/apigee-release/hybrid/apigee-emulator:latest";
 
-        if (SessionState.Has("emulator:image"))
-        {
-            _image = SessionState.Get<string>("emulator:image") ?? _image;
-            _zipPath = SessionState.Get<string>("emulator:zipPath") ?? string.Empty;
-            _env = SessionState.Get<string>("emulator:env") ?? "local";
-        }
+        _images = [.. EmulatorCache.Images ?? []];
+        _alive = EmulatorCache.Online is true;
+        _runningImage = EmulatorCache.RunningImage;
 
-        _checking = true;
-        await Task.WhenAll(Check(), LoadImages());
+        await Task.WhenAll(
+            EmulatorCache.Online is null ? Check() : Task.CompletedTask,
+            EmulatorCache.Images is null ? LoadImages() : Task.CompletedTask);
     }
 
     /// <summary>
@@ -166,9 +176,10 @@ public partial class Emulator : ComponentBase, IDisposable
         {
             var list = await EmulatorClient.ListImagesAsync();
             _images = [.. list];
+            EmulatorCache.Images = list;
 
-            if (string.IsNullOrWhiteSpace(_image))
-                _image = _images.FirstOrDefault(i => i.Contains("apigee", StringComparison.OrdinalIgnoreCase)) ?? "gcr.io/apigee-release/hybrid/apigee-emulator:latest";
+            if (string.IsNullOrWhiteSpace(Image))
+                Image = _images.FirstOrDefault(i => i.Contains("apigee", StringComparison.OrdinalIgnoreCase)) ?? "gcr.io/apigee-release/hybrid/apigee-emulator:latest";
         }
         catch (Exception ex)
         {
@@ -182,7 +193,7 @@ public partial class Emulator : ComponentBase, IDisposable
     /// </summary>
     private async Task StartContainer()
     {
-        if (string.IsNullOrWhiteSpace(_image))
+        if (string.IsNullOrWhiteSpace(Image))
         {
             _dockerMessage = "Informe a imagem Docker.";
             _dockerError = true;
@@ -191,7 +202,7 @@ public partial class Emulator : ComponentBase, IDisposable
 
         await RunDockerAsync("iniciar", async () =>
         {
-            await EmulatorClient.StartContainerAsync(_image);
+            await EmulatorClient.StartContainerAsync(Image);
             return "\u2714 Container iniciado.";
         });
         await WaitUntilReadyAsync();
@@ -219,7 +230,7 @@ public partial class Emulator : ComponentBase, IDisposable
         {
             _dockerMessage = "Reiniciando...";
             await EmulatorClient.StopContainerAsync();
-            await EmulatorClient.StartContainerAsync(_image);
+            await EmulatorClient.StartContainerAsync(Image);
             return "\u2714 Container reiniciado.";
         });
         await WaitUntilReadyAsync();
@@ -248,6 +259,7 @@ public partial class Emulator : ComponentBase, IDisposable
         finally
         {
             _dockerBusy = false;
+            EmulatorCache.Invalidate();
         }
     }
 
@@ -304,17 +316,25 @@ public partial class Emulator : ComponentBase, IDisposable
             _alive = await EmulatorClient.IsAliveAsync();
             if (_alive)
             {
+                // Docker may take long to answer: show the status without waiting for it.
+                EmulatorCache.SetOnline(runningImage: null);
+                _checking = false;
+                StateHasChanged();
+
                 _runningImage = await EmulatorClient.GetRunningImageAsync();
+                EmulatorCache.SetOnline(_runningImage);
             }
             else
             {
                 _runningImage = null;
+                EmulatorCache.SetOffline();
             }
         }
         catch (Exception ex)
         {
             _alive = false;
             _runningImage = null;
+            EmulatorCache.SetOffline();
             _statusError = "Não foi possível conectar: " + ex.Message;
         }
         finally
@@ -333,6 +353,7 @@ public partial class Emulator : ComponentBase, IDisposable
         try
         {
             await EmulatorClient.ResetAsync();
+            EmulatorCache.InvalidateData();
             Toast.ShowSuccess("Emulator resetado com sucesso.");
             await Check();
         }
@@ -351,7 +372,7 @@ public partial class Emulator : ComponentBase, IDisposable
     /// </summary>
     private async Task QuickDeploy()
     {
-        if (string.IsNullOrWhiteSpace(_zipPath))
+        if (string.IsNullOrWhiteSpace(ZipPath))
         {
             _message = "Informe o caminho do ZIP.";
             _isError = true;
@@ -364,7 +385,7 @@ public partial class Emulator : ComponentBase, IDisposable
 
         try
         {
-            await EmulatorClient.DeployBundleAsync(_env, _zipPath);
+            await EmulatorClient.DeployBundleAsync(DeployEnvironment, ZipPath);
             _message = "\u2714 Deploy realizado com sucesso!";
         }
         catch (Exception ex)
@@ -375,11 +396,12 @@ public partial class Emulator : ComponentBase, IDisposable
         finally
         {
             _deploying = false;
+            EmulatorCache.InvalidateData();
         }
     }
 
     /// <summary>
-    /// Saves the current component state to the session state service.
+    /// Ends any wait for the emulator to start.
     /// </summary>
     public void Dispose()
     {
@@ -396,12 +418,7 @@ public partial class Emulator : ComponentBase, IDisposable
             return;
 
         if (disposing)
-        {
             _cancelWait?.Invoke();
-            SessionState.Set("emulator:image", _image);
-            SessionState.Set("emulator:zipPath", _zipPath);
-            SessionState.Set("emulator:env", _env);
-        }
 
         _disposed = true;
     }

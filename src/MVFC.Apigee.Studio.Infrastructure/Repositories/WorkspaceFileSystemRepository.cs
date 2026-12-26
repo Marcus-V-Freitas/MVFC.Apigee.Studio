@@ -557,6 +557,38 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         await File.WriteAllTextAsync(Path.Combine(testDir, "developerapps.json"), JsonSerializer.Serialize(resources.Apps, options), ct);
     }
 
+    /// <inheritdoc/>
+    public async Task<int> SaveAppCredentialsAsync(ApigeeWorkspace workspace, IReadOnlyList<DeveloperApp> liveApps, CancellationToken ct = default)
+    {
+        var path = Path.Combine(workspace.RootPath, "test", "developerapps.json");
+        if (!File.Exists(path)) return 0;
+
+        var content = await File.ReadAllTextAsync(path, ct);
+        if (string.IsNullOrWhiteSpace(content) ||
+            JsonNode.Parse(content, new JsonNodeOptions { PropertyNameCaseInsensitive = true }) is not JsonArray apps)
+        {
+            return 0;
+        }
+
+        var original = apps.DeepClone();
+        var synced = 0;
+        foreach (var app in apps.OfType<JsonObject>())
+        {
+            var live = liveApps.FirstOrDefault(l => string.Equals(l.Name, app["name"]?.ToString(), StringComparison.Ordinal));
+            if (live?.Credentials is not [.., var latest]) continue;
+
+            app["credentials"] = JsonSerializer.SerializeToNode(new[] { latest });
+            if (live.AppId is not null)
+                app["appId"] = live.AppId;
+            synced++;
+        }
+
+        if (!JsonNode.DeepEquals(original, apps))
+            await File.WriteAllTextAsync(path, apps.ToJsonString(IndentedJsonOptions), ct);
+
+        return synced;
+    }
+
     private static async Task EnsureJsonIsReadableAsync<T>(string path, CancellationToken ct)
     {
         if (!File.Exists(path)) return;

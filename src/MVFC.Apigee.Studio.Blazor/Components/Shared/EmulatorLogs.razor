@@ -1,5 +1,6 @@
 @using MVFC.Apigee.Studio.Domain.Interfaces
 @inject IApigeeEmulatorClient EmulatorClient
+@inject EmulatorViewCache Cache
 
 <div class="card emulator-logs mt-lg">
     <div class="card-header flex justify-between items-center mb-4">
@@ -34,7 +35,10 @@
 
     protected override async Task OnInitializedAsync()
     {
-        await FetchLogs();
+        if (Cache.Logs is { } logs)
+            _logs = logs;
+        else
+            await FetchLogs();
     }
 
     private async Task FetchLogs()
@@ -43,6 +47,7 @@
         try
         {
             _logs = await EmulatorClient.GetContainerLogsAsync();
+            Cache.Logs = _logs;
         }
         finally
         {
@@ -53,5 +58,6 @@
     private void ClearLogs()
     {
         _logs = string.Empty;
+        Cache.Logs = _logs;
     }
 }
