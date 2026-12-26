@@ -36,15 +36,40 @@ public sealed class SyncTestAppsUseCase(IApigeeEmulatorClient emulatorClient, IW
             return 0;
 
         var liveApps = await emulatorClient.GetLiveDeveloperAppsAsync(ct);
-        for (var attempt = 1; attempt < MaxAttempts && !apps.All(app => HasCredential(liveApps, app.Name)); attempt++)
+        for (var attempt = 1; attempt < MaxAttempts && !apps.All(app => IsSettled(liveApps, apps, app)); attempt++)
         {
             await Task.Delay(RetryDelay, ct);
             liveApps = await emulatorClient.GetLiveDeveloperAppsAsync(ct);
         }
 
-        return await workspaceRepository.SaveAppCredentialsAsync(workspace, liveApps, ct);
+        var synced = await workspaceRepository.SaveAppCredentialsAsync(workspace, liveApps, ct);
+        var ambiguous = apps
+            .Where(app => Match(liveApps, apps, app, out _) == AppMatchStatus.Ambiguous)
+            .Select(app => app.Name)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (ambiguous.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Não foi possível sincronizar de forma inequívoca o(s) app(s): {string.Join(", ", ambiguous)}. Os dados locais desses apps foram preservados.");
+        }
+
+        return synced;
     }
 
-    private static bool HasCredential(IReadOnlyList<DeveloperApp> liveApps, string name) =>
-        liveApps.Any(live => string.Equals(live.Name, name, StringComparison.Ordinal) && live.Credentials is { Count: > 0 });
+    /// <summary>
+    /// Waiting longer does not solve an ambiguity, only a credential not generated yet.
+    /// </summary>
+    private static bool IsSettled(IReadOnlyList<DeveloperApp> liveApps, IReadOnlyList<DeveloperApp> apps, DeveloperApp app) =>
+        Match(liveApps, apps, app, out var live) switch
+        {
+            AppMatchStatus.Matched => live?.Credentials is { Count: > 0 },
+            AppMatchStatus.Ambiguous => true,
+            _ => false,
+        };
+
+    private static AppMatchStatus Match(IReadOnlyList<DeveloperApp> liveApps, IReadOnlyList<DeveloperApp> apps, DeveloperApp app, out DeveloperApp? live) =>
+        DeveloperApp.Match(liveApps, app.AppId, app.Name, app.DeveloperEmail, app.DeveloperId, out live,
+            isNameShared: apps.Count(a => string.Equals(a.Name, app.Name, StringComparison.Ordinal)) > 1);
 }

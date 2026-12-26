@@ -137,6 +137,85 @@ public sealed class EditorAndDeployTests
         messages[2].Should().StartWith("[SUCCESS]");
     }
 
+    [Fact]
+    public async Task Deploy_WithStructuralError_BlocksBeforeCallingEmulator()
+    {
+        using var temp = new TempWorkspace();
+        temp.Write("apiproxies/orders/apiproxy/proxies/default.xml", "<ProxyEndpoint>");
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+
+        var act = () => CreateUseCase(emulator, temp).ExecuteFullAsync(temp.Workspace, "local", TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*estrutural*");
+        await emulator.DidNotReceiveWithAnyArgs().DeployBundleAsync(default!, default!, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Deploy_WithUnavailableApigeeLint_WarnsWithoutReportingBundleError()
+    {
+        using var temp = new TempWorkspace();
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+        IList<ApigeeLintResult> analysis = [new("CLI", [new(1, 1, "apigeelint não está instalado.", 2)], ApigeeLintStatus.ToolUnavailable)];
+
+        var messages = await CreateUseCase(emulator, temp).ExecuteFullAsync(temp.Workspace, "local", analysis, TestContext.Current.CancellationToken);
+
+        messages.Should().Contain(m => m.StartsWith("[WARNING]") && m.Contains("não está disponível"));
+        messages.Should().NotContain(m => m.Contains("erro(s) de linting"));
+        messages.Should().Contain(m => m.StartsWith("[SUCCESS]"));
+    }
+
+    [Fact]
+    public async Task Deploy_WithApigeeLintExecutionFailure_WarnsThatValidationDidNotFinish()
+    {
+        using var temp = new TempWorkspace();
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+        IList<ApigeeLintResult> analysis = [new("CLI", [new(1, 1, "apigeelint timed out.", 2)], ApigeeLintStatus.ExecutionFailed)];
+
+        var messages = await CreateUseCase(emulator, temp).ExecuteFullAsync(temp.Workspace, "local", analysis, TestContext.Current.CancellationToken);
+
+        messages.Should().Contain(m => m.StartsWith("[WARNING]") && m.Contains("Falha técnica"));
+        messages.Should().NotContain(m => m.Contains("erro(s) de linting"));
+    }
+
+    [Fact]
+    public async Task Deploy_WhenLintRunnerThrowsUnexpectedly_WarnsInsteadOfIgnoring()
+    {
+        using var temp = new TempWorkspace();
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+        var lint = Substitute.For<IApigeeLintRunner>();
+        lint.RunLintAsync(Arg.Any<ApigeeWorkspace>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IList<ApigeeLintResult>>(new InvalidOperationException("node crash")));
+
+        var messages = await CreateUseCase(emulator, temp, lint).ExecuteFullAsync(temp.Workspace, "local", TestContext.Current.CancellationToken);
+
+        messages.Should().Contain(m => m.StartsWith("[WARNING]") && m.Contains("node crash"));
+    }
+
+    [Fact]
+    public async Task Deploy_WhenCredentialSyncFailsAfterTestData_WarnsAndReportsSuccess()
+    {
+        using var temp = new TempWorkspace();
+        temp.Write("test/developerapps.json", """[{"name":"a"}]""");
+        var emulator = Substitute.For<IApigeeEmulatorClient>();
+        emulator.GetLiveDeveloperAppsAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IReadOnlyList<DeveloperApp>>(new HttpRequestException("sync-fail")));
+
+        var messages = await CreateUseCase(emulator, temp).ExecuteFullAsync(temp.Workspace, "local", [], TestContext.Current.CancellationToken);
+
+        messages.Should().Contain(m => m.StartsWith("[WARNING]") && m.Contains("sync-fail"));
+        messages.Should().Contain(m => m.StartsWith("[SUCCESS]"));
+        await emulator.Received(1).DeployBundleAsync("local", Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await emulator.Received(1).DeployTestDataAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void LintFailure_WhenTheProgramDoesNotExist_IsToolUnavailable()
+    {
+        ApigeeLintRunner.ToFailure(new System.ComponentModel.Win32Exception(2)).Status.Should().Be(ApigeeLintStatus.ToolUnavailable);
+        ApigeeLintRunner.ToFailure(new System.ComponentModel.Win32Exception(13)).Status.Should().Be(ApigeeLintStatus.ExecutionFailed);
+        ApigeeLintRunner.ToFailure(new IOException("x")).Status.Should().Be(ApigeeLintStatus.ExecutionFailed);
+    }
+
     private static IApigeeLintRunner CreateLint()
     {
         var lint = Substitute.For<IApigeeLintRunner>();

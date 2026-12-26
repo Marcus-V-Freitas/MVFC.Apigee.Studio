@@ -6,7 +6,14 @@ namespace MVFC.Apigee.Studio.Blazor.Components.Pages;
 /// </summary>
 public partial class ApiClient : ComponentBase, IDisposable
 {
+    private const string ApprovalsKey = "apiclient:approvals";
+
     private bool _disposed;
+
+    /// <summary>
+    /// Variables waiting for the user to allow them to be sent.
+    /// </summary>
+    private VariablesApproval? _approval;
 
     /// <summary>
     /// List of HTTP headers to include in the request.
@@ -101,6 +108,7 @@ public partial class ApiClient : ComponentBase, IDisposable
     {
         _url = DefaultUrl;
         _baseline = Current();
+        await LoadVariables();
 
         if (SessionState.Has("apiclient:url"))
         {
@@ -180,7 +188,11 @@ public partial class ApiClient : ComponentBase, IDisposable
 
         try
         {
-            using var request = BuildRequest();
+            var (request, variables) = RequestComposer.Compose(_method, _url, _headers, IsBodyMethod(_method) ? _body : null, FindVariable);
+            using var _ = request;
+            if (NeedsApproval(request, [.. variables.Where(v => _variables.Find(v) is null)]))
+                return;
+
             var sw = Stopwatch.StartNew();
             using var client = HttpFactory.CreateClient("ApiClient");
             using var response = await client.SendAsync(request);
@@ -218,32 +230,30 @@ public partial class ApiClient : ComponentBase, IDisposable
     }
 
     /// <summary>
-    /// Builds the HTTP request from the form.
+    /// Asks before the first time variables of the operating system go to another address: a collection
+    /// received from someone else may reference any of them.
     /// </summary>
-    private HttpRequestMessage BuildRequest()
+    private bool NeedsApproval(HttpRequestMessage request, IReadOnlyCollection<string> variables)
     {
-        var request = new HttpRequestMessage(new HttpMethod(_method), _url);
+        if (variables.Count == 0 || request.RequestUri is not { IsAbsoluteUri: true, IsLoopback: false } uri)
+            return false;
 
-        if (IsBodyMethod(_method) && !string.IsNullOrWhiteSpace(_body))
-        {
-            request.Content = new StringContent(_body, Encoding.UTF8, "application/json");
-        }
+        var approval = new VariablesApproval($"{uri.Scheme}://{uri.Authority}", string.Join(", ", variables));
+        if (SessionState.Get<HashSet<VariablesApproval>>(ApprovalsKey)?.Contains(approval) == true)
+            return false;
 
-        foreach (var header in _headers.Where(h => !string.IsNullOrWhiteSpace(h.Key)))
-        {
-            if (header.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) && request.Content != null)
-            {
-                // Replace defaults such as Content-Type instead of sending two values.
-                request.Content.Headers.Remove(header.Key);
-                request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-            else
-            {
-                request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-        }
+        _approval = approval;
+        return true;
+    }
 
-        return request;
+    private async Task ApproveAndSend()
+    {
+        if (_approval is not { } approval)
+            return;
+
+        _approval = null;
+        SessionState.Set<HashSet<VariablesApproval>>(ApprovalsKey, [.. SessionState.Get<HashSet<VariablesApproval>>(ApprovalsKey) ?? [], approval]);
+        await SendRequest();
     }
 
     /// <summary>

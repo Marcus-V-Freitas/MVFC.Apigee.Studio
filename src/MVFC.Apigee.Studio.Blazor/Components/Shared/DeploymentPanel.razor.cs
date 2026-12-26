@@ -69,6 +69,9 @@ public partial class DeploymentPanel : ComponentBase
     private bool _showPreview;
     private LintResult? _structuralLint;
     private IList<ApigeeLintResult>? _deepLint;
+    private (ApigeeWorkspace? Workspace, int Version)? _analysisVersion;
+
+    private const string StaleAnalysis = "Os arquivos mudaram durante a análise. Clique em Deploy Workspace para analisar de novo.";
 
     private static readonly string[] IgnoredFolders = [".git", ".vs", "node_modules"];
 
@@ -84,7 +87,24 @@ public partial class DeploymentPanel : ComponentBase
             return;
 
         _loaded = (Workspace, ContentVersion);
+        if (_analysisVersion != (Workspace, ContentVersion))
+        {
+            if (_showPreview)
+                Toast.ShowWarning(StaleAnalysis);
+
+            InvalidateAnalysis();
+        }
+
         await RefreshDiff();
+    }
+
+    private void InvalidateAnalysis()
+    {
+        // Left open, the preview would say that there are no problems.
+        _showPreview = false;
+        _structuralLint = null;
+        _deepLint = null;
+        _analysisVersion = null;
     }
 
     private async Task RefreshDiff()
@@ -124,14 +144,23 @@ public partial class DeploymentPanel : ComponentBase
     /// <summary>
     /// Initiates deployment of the entire workspace.
     /// </summary>
-    private async Task DeployFull()
+    internal async Task DeployFull()
     {
         if (Workspace is null) return;
 
         try
         {
             _deploying = true;
-            (_structuralLint, _deepLint, _diff) = await DeployUseCase.PreDeployAnalysisAsync(Workspace);
+            var analyzed = (Workspace, ContentVersion);
+            var (structuralLint, deepLint, diff) = await DeployUseCase.PreDeployAnalysisAsync(Workspace);
+            if (analyzed != (Workspace, ContentVersion))
+            {
+                Toast.ShowWarning(StaleAnalysis);
+                return;
+            }
+
+            (_structuralLint, _deepLint, _diff) = (structuralLint, deepLint, diff);
+            _analysisVersion = analyzed;
             _showPreview = true;
         }
         catch (Exception ex)

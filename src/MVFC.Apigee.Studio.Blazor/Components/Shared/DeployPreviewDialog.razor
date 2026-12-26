@@ -47,6 +47,13 @@
                     {
                         <ExternalToolsHelp />
                     }
+                    else if (HasApigeeLintExecutionFailure)
+                    {
+                        <div class="lint-item lint-warning" role="alert">
+                            <span class="lint-badge">WARNING</span>
+                            <span class="lint-msg">A validação do apigeelint não foi concluída devido a uma falha técnica.</span>
+                        </div>
+                    }
                 }
 
                 @if ((StructuralLint is null || !StructuralLint.Issues.Any()) && (DeepLint is null || !DeepLint.Any(r => r.Messages.Any())))

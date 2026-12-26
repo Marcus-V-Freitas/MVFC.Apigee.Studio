@@ -57,7 +57,7 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
             var location = NewFileIn(folder, collection.Name);
             var after = await SaveAsync(mainFile, before, HttpCollectionEditor.Change(before, collectionId, c => c with { Location = location }), ct);
             if (oldFile is not null)
-                DeleteOld(oldFile);
+                TryDelete(oldFile);
 
             return after;
         }, ct);
@@ -213,7 +213,10 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
 
         // Relative to the workspaces when inside them, so the whole folder can be moved or used on another system.
         var relative = Path.GetRelativePath(Path.GetDirectoryName(mainFile)!, collection.Location);
-        var isInside = !Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal);
+        var isInside = !Path.IsPathRooted(relative) &&
+            !string.Equals(relative, "..", StringComparison.Ordinal) &&
+            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+            !relative.StartsWith("../", StringComparison.Ordinal);
         return new(collection.Id, collection.Name, isInside ? relative.Replace(Path.DirectorySeparatorChar, '/') : collection.Location, null, null);
     }
 
@@ -224,8 +227,16 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temporaryFile = file + ".tmp";
-        await File.WriteAllTextAsync(temporaryFile, content, ct);
-        File.Move(temporaryFile, file, overwrite: true);
+        try
+        {
+            await File.WriteAllTextAsync(temporaryFile, content, ct);
+            File.Move(temporaryFile, file, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temporaryFile);
+            throw;
+        }
     }
 
     private string? NewFileIn(string? folder, string collectionName)
@@ -241,7 +252,7 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
             : file;
     }
 
-    private static void DeleteOld(string file)
+    private static void TryDelete(string file)
     {
         try
         {
@@ -249,7 +260,7 @@ public sealed class HttpCollectionFileRepository(IConfiguration config, IFolderB
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The collection is already in the new place; an old copy left behind does no harm.
+            // A copy left behind does no harm: the collection is in its own file.
         }
     }
 }

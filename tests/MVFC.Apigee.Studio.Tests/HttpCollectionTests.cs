@@ -287,4 +287,31 @@ public sealed class HttpCollectionTests
         request.HasSameContent(request with { Name = "x", Folder = "y", Headers = [new("Accept", "application/json")] }).Should().BeTrue();
         request.HasSameContent(request with { Headers = [new("Accept", "text/plain")] }).Should().BeFalse();
     }
+
+    [Fact]
+    public async Task FailedWrite_LeavesNoTemporaryFile()
+    {
+        using var temp = new TempWorkspace();
+        // A folder in the place of the file makes the last step of the write fail.
+        Directory.CreateDirectory(Path.Combine(temp.Root, HttpCollectionFileRepository.FileName));
+
+        var act = () => CreateRepository(temp).AddAsync(RequestGroup.Create("c"), folder: null, TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<Exception>();
+        Directory.EnumerateFiles(temp.Root, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Collection_InFolderStartingWithDoubleDotsInsideRoot_UsesRelativePath()
+    {
+        using var temp = new TempWorkspace();
+        var ct = TestContext.Current.CancellationToken;
+        var folder = Path.Combine(temp.Root, "..backup");
+        var collection = RequestGroup.Create("Pedidos");
+
+        await CreateRepository(temp).AddAsync(collection, folder, ct);
+
+        var main = await File.ReadAllTextAsync(Path.Combine(temp.Root, HttpCollectionFileRepository.FileName), ct);
+        main.Should().Contain("\"file\": \"..backup/Pedidos.http-collection.json\"");
+    }
 }

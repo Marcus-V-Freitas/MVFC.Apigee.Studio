@@ -9,4 +9,5 @@ global using System.Threading.Tasks;
 global using Microsoft.Extensions.Logging;
 global using MVFC.Apigee.Studio.Application.Logs;
 global using MVFC.Apigee.Studio.Domain.Entities;
+global using MVFC.Apigee.Studio.Domain.Enums;
 global using MVFC.Apigee.Studio.Domain.Interfaces;

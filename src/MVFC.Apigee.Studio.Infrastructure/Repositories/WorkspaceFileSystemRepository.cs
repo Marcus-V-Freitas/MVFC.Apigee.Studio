@@ -574,10 +574,26 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
 
         var original = apps.DeepClone();
         var synced = 0;
+        var names = apps.OfType<JsonObject>().Select(a => a["name"]?.ToString()).ToList();
         foreach (var app in apps.OfType<JsonObject>())
         {
-            var live = liveApps.FirstOrDefault(l => string.Equals(l.Name, app["name"]?.ToString(), StringComparison.Ordinal));
-            if (live?.Credentials is not [.., var latest]) continue;
+            var name = app["name"]?.ToString();
+            var status = DeveloperApp.Match(
+                liveApps,
+                app["appId"]?.ToString(),
+                name,
+                app["developerEmail"]?.ToString(),
+                app["developerId"]?.ToString(),
+                out var live,
+                isNameShared: names.Count(n => string.Equals(n, name, StringComparison.Ordinal)) > 1);
+
+            if (status == AppMatchStatus.Ambiguous)
+            {
+                _logger.LogAmbiguousAppMatch(name ?? string.Empty);
+                continue;
+            }
+
+            if (status != AppMatchStatus.Matched || live?.Credentials is not [.., var latest]) continue;
 
             app["credentials"] = JsonSerializer.SerializeToNode(new[] { latest });
             if (live.AppId is not null)

@@ -7,6 +7,7 @@ global using MVFC.Apigee.Studio.Blazor.Components.Shared;
 global using MVFC.Apigee.Studio.Blazor.Models;
 global using MVFC.Apigee.Studio.Blazor.Services;
 global using MVFC.Apigee.Studio.Domain.Entities;
+global using MVFC.Apigee.Studio.Domain.Enums;
 global using MVFC.Apigee.Studio.Domain.Interfaces;
 global using MVFC.Apigee.Studio.Domain.Services;
 global using MVFC.Apigee.Studio.Infrastructure.ExternalTools;

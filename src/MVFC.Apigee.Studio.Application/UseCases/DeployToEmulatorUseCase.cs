@@ -43,6 +43,13 @@ public sealed class DeployToEmulatorUseCase(
         IList<ApigeeLintResult>? lintResults,
         CancellationToken ct = default)
     {
+        var structural = LintStructure(workspace);
+        if (!structural.IsValid)
+        {
+            var errorCount = structural.Issues.Count(i => string.Equals(i.Severity, "error", StringComparison.OrdinalIgnoreCase));
+            throw new InvalidOperationException($"Deploy bloqueado: {errorCount} erro(s) estrutural(is) encontrado(s) no workspace.");
+        }
+
         var messages = new List<string>();
 
         // The lint only adds a warning to the result: it runs while the bundle is being deployed.
@@ -64,8 +71,8 @@ public sealed class DeployToEmulatorUseCase(
             throw;
         }
 
-        if (await lintWarning is { } warning)
-            messages.Insert(0, warning);
+        if (await lintWarning is { } warnings && warnings.Count > 0)
+            messages.InsertRange(0, warnings);
 
         messages.Add($"[SUCCESS] Proxy implantado com sucesso em '{environment}'.");
         return messages;
@@ -105,21 +112,36 @@ public sealed class DeployToEmulatorUseCase(
         return await snapshotRepository.GetDiffAsync(workspace, ct);
     }
 
-    private async Task<string?> GetLintWarningAsync(ApigeeWorkspace workspace, IList<ApigeeLintResult>? lintResults, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> GetLintWarningAsync(ApigeeWorkspace workspace, IList<ApigeeLintResult>? lintResults, CancellationToken ct)
     {
+        var warnings = new List<string>();
         try
         {
             lintResults ??= await lintRunner.RunLintAsync(workspace, ct: ct);
-            var errors = lintResults.SelectMany(r => r.Messages).Count(m => m.Severity == 2);
-            return errors > 0
-                ? $"[WARNING] O bundle possui {errors.ToString(CultureInfo.InvariantCulture)} erro(s) de linting detectados pelo apigeelint."
-                : null;
+
+            if (lintResults.Any(r => r.Status == ApigeeLintStatus.ToolUnavailable))
+                warnings.Add("[WARNING] apigeelint não está disponível; a validação de linting não foi executada.");
+
+            if (lintResults.Any(r => r.Status == ApigeeLintStatus.ExecutionFailed))
+                warnings.Add("[WARNING] Falha técnica ao executar o apigeelint; a validação de linting não foi concluída.");
+
+            var errors = lintResults
+                .Where(r => r.Status == ApigeeLintStatus.Finding)
+                .SelectMany(r => r.Messages)
+                .Count(m => m.Severity == 2);
+            if (errors > 0)
+                warnings.Add($"[WARNING] O bundle possui {errors.ToString(CultureInfo.InvariantCulture)} erro(s) de linting detectados pelo apigeelint.");
         }
-        catch
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Ignore linting errors during deploy
-            return null;
+            // Cancellation is handled by the caller.
         }
+        catch (Exception ex)
+        {
+            warnings.Add($"[WARNING] Falha técnica ao executar o apigeelint: {ex.Message}");
+        }
+
+        return warnings;
     }
 
     private async Task DeployMainBundleAsync(ApigeeWorkspace workspace, string environment, CancellationToken ct)

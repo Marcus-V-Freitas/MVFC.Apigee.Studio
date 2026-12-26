@@ -17,11 +17,13 @@ public partial class DeployPreviewDialog : ComponentBase
     [Parameter]
     public EventCallback OnCancel { get; set; }
 
-    private bool IsDeployBlocked => StructuralLint?.IsValid == false || (DeepLint?.Any(r => r.Messages.Any(m => m.Severity == 2 && !m.Message.Contains("apigeelint", StringComparison.Ordinal))) ?? false);
+    private bool IsDeployBlocked =>
+        StructuralLint?.IsValid == false ||
+        (DeepLint?.Any(r => r.Status == ApigeeLintStatus.Finding && r.Messages.Any(m => m.Severity == 2)) ?? false);
 
-    private bool IsApigeeLintMissing => DeepLint?.Any(r => r.Messages.Any(m =>
-        m.Message.Contains("apigeelint", StringComparison.OrdinalIgnoreCase) &&
-        (m.Message.Contains("installed", StringComparison.OrdinalIgnoreCase) ||
-         m.Message.Contains("instalado", StringComparison.OrdinalIgnoreCase) ||
-         m.Message.Contains("reconhecido", StringComparison.OrdinalIgnoreCase)))) ?? false;
+    private bool IsApigeeLintMissing =>
+        DeepLint?.Any(r => r.Status == ApigeeLintStatus.ToolUnavailable) ?? false;
+
+    private bool HasApigeeLintExecutionFailure =>
+        DeepLint?.Any(r => r.Status == ApigeeLintStatus.ExecutionFailed) ?? false;
 }

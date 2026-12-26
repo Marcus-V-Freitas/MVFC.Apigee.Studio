@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Restore
+        run: dotnet restore MVFC.Apigee.Studio.slnx
+
+      - name: Build
+        run: dotnet build MVFC.Apigee.Studio.slnx --no-restore -c Release
+
+      - name: Test
+        run: dotnet test --project tests/MVFC.Apigee.Studio.Tests --no-build -c Release

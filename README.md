@@ -69,7 +69,20 @@ By default, everything is in `.http-collections.json`, at the root of `Workspace
 
 The files have the same format on Windows, Linux and macOS. Collections kept inside `WorkspacesRoot` are linked by relative path, so the whole folder can be moved to another machine; the others must be opened again there.
 
-> ⚠️ Headers and bodies are stored as plain text, including API keys and tokens. If the folder is a Git repository, add the files to `.gitignore` or remove the secrets before committing.
+### Variables and secrets
+Write `{{NAME}}` in the URL, headers or body, for example `Bearer {{API_TOKEN}}`, and define the value in the Studio, as in Postman:
+
+1.  Click **Variáveis**, at the top of the HTTP Client. The names the request uses and that have no value are already in the list; they also appear in red below the URL.
+2.  Fill in the values in **Globais**, which apply everywhere, or click **Novo ambiente** to have one set for each environment, such as Development and Staging.
+3.  Click **Salvar**. The list next to **Variáveis** switches the environment in use.
+
+*   **Order**: environment in use, then **Globais**, then the environment variables of the operating system (read when the Studio starts).
+*   **Storage**: the values are encrypted in the data folder of your user, never in the collection file, which can be versioned. Each person defines their own. The eye icon hides a value on the screen. To use another file, set `HttpClient:VariablesFile`.
+*   **Names**: letters, digits, `_`, `-` and `.`. If a variable has no value, nothing is sent.
+*   **Values**: write them without encoding. They are escaped inside JSON strings, in the value of a query parameter and in `application/x-www-form-urlencoded` bodies. A value can reference other variables.
+*   **Confirmation**: the first time in a session that variables of the operating system go to an address outside this machine, the Studio shows their names and the address. A collection received from someone else can reference any variable, so check them.
+
+> ⚠️ Anything typed directly in the headers or body is stored as plain text. The app keys synchronized from the emulator are also stored as plain text, in `test/developerapps.json` of the workspace.
 
 ---
 

@@ -69,7 +69,20 @@ Por padrão, tudo fica em `.http-collections.json`, na raiz do `WorkspacesRoot`.
 
 Os arquivos têm o mesmo formato no Windows, Linux e macOS. Coleções dentro do `WorkspacesRoot` são ligadas por caminho relativo, então a pasta inteira pode ir para outra máquina; as demais precisam ser abertas de novo lá.
 
-> ⚠️ Headers e bodies são gravados em texto puro, inclusive chaves de API e tokens. Se a pasta for um repositório Git, inclua os arquivos no `.gitignore` ou remova os segredos antes de commitar.
+### Variáveis e segredos
+Escreva `{{NOME}}` na URL, nos headers ou no body, por exemplo `Bearer {{API_TOKEN}}`, e defina o valor no Studio, como no Postman:
+
+1.  Clique em **Variáveis**, no topo do HTTP Client. Os nomes que a requisição usa e que estão sem valor já aparecem na lista; eles também ficam em vermelho abaixo da URL.
+2.  Preencha os valores em **Globais**, que valem sempre, ou clique em **Novo ambiente** para ter um conjunto por ambiente, como Desenvolvimento e Homologação.
+3.  Clique em **Salvar**. A lista ao lado de **Variáveis** troca o ambiente em uso.
+
+*   **Ordem**: ambiente em uso, depois **Globais**, depois as variáveis de ambiente do sistema operacional (lidas quando o Studio inicia).
+*   **Onde ficam**: os valores são criptografados na pasta de dados do seu usuário, nunca no arquivo da coleção, que pode ser versionado. Cada pessoa define os seus. O ícone de olho oculta um valor na tela. Para usar outro arquivo, configure `HttpClient:VariablesFile`.
+*   **Nomes**: letras, números, `_`, `-` e `.`. Se uma variável estiver sem valor, nada é enviado.
+*   **Valores**: escreva-os sem codificação. Eles são escapados dentro de textos JSON, no valor de um parâmetro da query e em bodies `application/x-www-form-urlencoded`. Um valor pode citar outras variáveis.
+*   **Confirmação**: na primeira vez da sessão em que variáveis do sistema operacional vão para um endereço fora desta máquina, o Studio mostra os nomes e o endereço. Uma coleção recebida de outra pessoa pode citar qualquer variável, então confira.
+
+> ⚠️ O que for digitado diretamente nos headers ou no body é gravado em texto puro. As chaves dos apps sincronizadas do emulador também ficam em texto puro, em `test/developerapps.json` do workspace.
 
 ---
 

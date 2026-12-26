@@ -6,6 +6,11 @@ namespace MVFC.Apigee.Studio.Infrastructure.ExternalTools;
 public sealed class ApigeeLintRunner : IApigeeLintRunner
 {
     /// <summary>
+    /// ERROR_FILE_NOT_FOUND on Windows and ENOENT on the other systems.
+    /// </summary>
+    private const int FileNotFoundCode = 2;
+
+    /// <summary>
     /// Uses at most a quarter of the processors, so the application stays responsive during the analysis.
     /// </summary>
     private static readonly int MaxParallelRuns = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
@@ -44,7 +49,7 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            failure = new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"Unexpected error running apigeelint: {ex.Message}", 2)]);
+            failure = ToFailure(ex);
         }
 
         // Same order as the bundles on disk, whichever finished first.
@@ -78,9 +83,11 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
             return [];
 
         var (output, error, timedOut) = await ReadProcessOutputAsync(process, ct);
-        return HandleProcessExit(output, error, timedOut) is { } runError
-            ? [runError]
-            : TryParseLintResults(output) ?? [];
+        if (HandleProcessExit(output, error, timedOut) is { } runError)
+            return [runError];
+
+        return TryParseLintResults(output)
+            ?? [new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, "apigeelint retornou uma saída inválida.", 2)], ApigeeLintStatus.ExecutionFailed)];
     }
 
     /// <summary>
@@ -117,12 +124,23 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
     }
 
     /// <summary>
+    /// Without a shell in between, as on Linux and macOS, a missing tool fails when the process starts.
+    /// </summary>
+    internal static ApigeeLintResult ToFailure(Exception ex) =>
+        ex is System.ComponentModel.Win32Exception { NativeErrorCode: FileNotFoundCode }
+            ? NotInstalled()
+            : new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"Unexpected error running apigeelint: {ex.Message}", 2)], ApigeeLintStatus.ExecutionFailed);
+
+    private static ApigeeLintResult NotInstalled() =>
+        new("CLI", [new ApigeeLintMessage(1, 1, "apigeelint não está instalado. Instale usando 'npm install -g apigeelint'.", 2)], ApigeeLintStatus.ToolUnavailable);
+
+    /// <summary>
     /// Handles the process exit state and checks for common errors.
     /// </summary>
     private static ApigeeLintResult? HandleProcessExit(string output, string error, bool timedOut)
     {
         if (timedOut)
-            return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, "apigeelint timed out.", 2)]);
+            return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, "apigeelint timed out.", 2)], ApigeeLintStatus.ExecutionFailed);
 
         if (string.IsNullOrWhiteSpace(output) && !string.IsNullOrWhiteSpace(error))
         {
@@ -134,9 +152,9 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
                 (cleanError.Contains("not recognized", StringComparison.OrdinalIgnoreCase) ||
                  cleanError.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
                  cleanError.Contains("reconhecido como um comando", StringComparison.OrdinalIgnoreCase)))
-                return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, "apigeelint não está instalado. Instale usando 'npm install -g apigeelint'.", 2)]);
+                return NotInstalled();
 
-            return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"apigeelint error: {cleanError}", 2)]);
+            return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"apigeelint error: {cleanError}", 2)], ApigeeLintStatus.ExecutionFailed);
         }
         return null;
     }

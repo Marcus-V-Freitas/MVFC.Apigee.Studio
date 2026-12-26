@@ -29,4 +29,76 @@ public sealed record DeveloperApp(
     /// Initializes a new instance of the <see cref="DeveloperApp"/> record with default values.
     /// </summary>
     public DeveloperApp() : this("", "", "", "", [], null, "", "never", "approved", []) { }
+
+    /// <summary>
+    /// Matches a local app definition against live apps from the emulator.
+    /// Prefers an exact <paramref name="appId"/>, then <paramref name="name"/> + developer, then the name alone when a
+    /// single app has it. The emulator does not tell the developer of an app: that is unknown, not a different developer.
+    /// </summary>
+    /// <param name="liveApps">Apps of the emulator.</param>
+    /// <param name="appId">Local app ID, which changes when the emulator is recreated.</param>
+    /// <param name="name">Local app name.</param>
+    /// <param name="developerEmail">Local developer email.</param>
+    /// <param name="developerId">Local developer ID.</param>
+    /// <param name="match">The live app, when the result is <see cref="AppMatchStatus.Matched"/>.</param>
+    /// <param name="isNameShared">Another local app has the same name, so the name alone does not identify this one.</param>
+    public static AppMatchStatus Match(
+        IReadOnlyList<DeveloperApp> liveApps,
+        string? appId,
+        string? name,
+        string? developerEmail,
+        string? developerId,
+        out DeveloperApp? match,
+        bool isNameShared = false)
+    {
+        match = null;
+
+        if (!string.IsNullOrWhiteSpace(appId))
+        {
+            var byId = liveApps.Where(l => string.Equals(l.AppId, appId, StringComparison.Ordinal)).ToList();
+            if (byId.Count > 1)
+                return AppMatchStatus.Ambiguous;
+
+            if (byId.Count == 1 && IsSameDeveloper(byId[0], developerEmail, developerId) != false)
+            {
+                match = byId[0];
+                return AppMatchStatus.Matched;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+            return AppMatchStatus.NotFound;
+
+        var candidates = liveApps
+            .Where(l => string.Equals(l.Name, name, StringComparison.Ordinal))
+            .Select(l => (App: l, SameDeveloper: IsSameDeveloper(l, developerEmail, developerId)))
+            .Where(c => c.SameDeveloper != false)
+            .ToList();
+        var isDeveloperKnown = candidates.Exists(c => c.SameDeveloper == true);
+        if (isDeveloperKnown)
+            candidates.RemoveAll(c => c.SameDeveloper != true);
+
+        if (candidates.Count == 0)
+            return AppMatchStatus.NotFound;
+
+        if (candidates.Count > 1 || (isNameShared && !isDeveloperKnown))
+            return AppMatchStatus.Ambiguous;
+
+        match = candidates[0].App;
+        return AppMatchStatus.Matched;
+    }
+
+    /// <summary>
+    /// Compares the developers. Null when one of the sides does not have it.
+    /// </summary>
+    private static bool? IsSameDeveloper(DeveloperApp live, string? developerEmail, string? developerId)
+    {
+        // Either field may hold the email or the ID.
+        string?[] local = [developerEmail, developerId];
+        string?[] remote = [live.DeveloperEmail, live.DeveloperId];
+        if (local.All(string.IsNullOrWhiteSpace) || remote.All(string.IsNullOrWhiteSpace))
+            return null;
+
+        return local.Any(l => !string.IsNullOrWhiteSpace(l) && remote.Contains(l, StringComparer.OrdinalIgnoreCase));
+    }
 }

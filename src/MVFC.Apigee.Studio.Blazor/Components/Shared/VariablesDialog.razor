@@ -1,0 +1,48 @@
+<div class="modal-backdrop-standard" @onkeydown="HandleKey">
+    <div class="modal-card variables-card" role="dialog" aria-label="Variáveis">
+        <h3>Variáveis</h3>
+        <div class="variables-layout">
+            <nav class="environments" aria-label="Ambientes">
+                @foreach (var environment in _drafts)
+                {
+                    <button type="button" class="environment @(environment == _selected ? "active" : "")" @key="environment" @onclick="() => Select(environment)">@TitleOf(environment)</button>
+                }
+                <button type="button" class="environment add" @onclick="AddEnvironment"><Icon Name="plus" Size="14" />Novo ambiente</button>
+            </nav>
+            <div class="environment-content">
+                @if (_selected.Id is null)
+                {
+                    <p>Valem em qualquer ambiente. Se o ambiente escolhido tiver uma variável com o mesmo nome, vale a dele.</p>
+                }
+                else
+                {
+                    <div class="environment-name">
+                        <input class="input" aria-label="Nome do ambiente" placeholder="Nome do ambiente, como Desenvolvimento" autocomplete="off" @bind="_selected.Name" @bind:event="oninput" />
+                        <button type="button" class="btn btn-ghost btn-sm" @onclick="RemoveEnvironment">Excluir ambiente</button>
+                    </div>
+                }
+                <div class="variables">
+                    @foreach (var variable in _selected.Variables)
+                    {
+                        <div class="variable" @key="variable">
+                            <input class="input" aria-label="Nome da variável" placeholder="NOME" autocomplete="off" spellcheck="false" @bind="variable.Name" @bind:event="oninput" />
+                            <input class="input" aria-label="Valor de @variable.Name" placeholder="Valor" autocomplete="off" spellcheck="false" type="@(variable.IsHidden ? "password" : "text")" @bind="variable.Value" @bind:event="oninput" />
+                            <button type="button" class="variable-action" title="@(variable.IsHidden ? "Mostrar valor" : "Ocultar valor")" aria-label="@(variable.IsHidden ? "Mostrar valor" : "Ocultar valor") de @variable.Name" @onclick="() => variable.IsHidden = !variable.IsHidden"><Icon Name="@(variable.IsHidden ? "eye-off" : "eye")" /></button>
+                            <button type="button" class="variable-action" title="Remover variável" aria-label="Remover variável @variable.Name" @onclick="() => _selected.Variables.Remove(variable)"><Icon Name="close" /></button>
+                        </div>
+                    }
+                    <button type="button" class="environment add" @onclick="() => _selected.Variables.Add(new())"><Icon Name="plus" Size="14" />Adicionar variável</button>
+                </div>
+            </div>
+        </div>
+        @if (_error is not null)
+        {
+            <p class="variables-error" role="alert">@_error</p>
+        }
+        <p>Os valores ficam criptografados só nesta máquina e não vão para o arquivo da coleção.</p>
+        <div class="form-actions">
+            <button type="button" class="btn btn-primary" @onclick="Save">Salvar</button>
+            <button type="button" class="btn btn-ghost" @onclick="OnCancel">Cancelar</button>
+        </div>
+    </div>
+</div>

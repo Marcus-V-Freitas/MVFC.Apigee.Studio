@@ -17,6 +17,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IWorkspaceRepository, WorkspaceFileSystemRepository>();
         services.AddSingleton<IFolderBrowser, FolderBrowser>();
         services.AddSingleton<IHttpCollectionRepository, HttpCollectionFileRepository>();
+        services.AddSingleton<IHttpVariableRepository, HttpVariableFileRepository>();
         services.AddSingleton<IPolicyTemplateRepository, PolicyTemplateRepository>();
         services.AddSingleton<IBundleFlowReader, BundleFlowReader>();
         services.AddSingleton<IPolicyValidator, ApigeeXmlPolicyValidator>();

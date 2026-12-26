@@ -16,6 +16,14 @@
                 }
             </div>
             <div class="client-actions">
+                <select class="environment-select" aria-label="Ambiente" title="Ambiente em uso" value="@(_variables.Active?.Id ?? "")" @onchange="SelectEnvironment">
+                    <option value="">Sem ambiente</option>
+                    @foreach (var environment in _variables.Environments)
+                    {
+                        <option value="@environment.Id">@environment.Name</option>
+                    }
+                </select>
+                <button class="btn btn-ghost btn-sm" @onclick="EditVariables"><Icon Name="braces" Size="14" />Variáveis</button>
                 <button class="btn btn-ghost btn-sm" @onclick="NewRequest"><Icon Name="plus" Size="14" />Nova</button>
                 @if (_loaded is not null)
                 {
@@ -41,6 +49,17 @@
             </button>
         </form>
 
+        @if (ReferencedNames is { Count: > 0 } names)
+        {
+            <div class="used-variables" aria-label="Variáveis usadas">
+                @foreach (var name in names)
+                {
+                    var isDefined = FindVariable(name) is not null;
+                    <button class="used-variable @(isDefined ? "" : "missing")" title="@(isDefined ? "Editar variáveis" : "Definir o valor")" @key="name" @onclick="EditVariables">@name@(isDefined ? "" : ": definir valor")</button>
+                }
+            </div>
+        }
+
         <section class="request" aria-label="Requisição">
             <div class="tabs">
                 <button class="tab @(_showBody ? "" : "active")" @onclick="() => _showBody = false">Headers <span class="tab-count">@_headers.Count(h => !string.IsNullOrWhiteSpace(h.Key))</span></button>
@@ -59,6 +78,7 @@
                         </div>
                     }
                     <button class="add-header" @onclick="AddHeader"><Icon Name="plus" Size="14" />Adicionar header</button>
+                    <p class="tab-hint">Use <code>{{NOME}}</code> na URL, nos headers ou no body e defina o valor em <strong>Variáveis</strong>.</p>
                 </div>
             }
             else if (IsBodyMethod(_method))
@@ -131,4 +151,21 @@
                   ConfirmText="Descartar"
                   OnConfirm="ConfirmDiscard"
                   OnCancel="() => _afterDiscard = null" />
+}
+
+@if (_editingVariables)
+{
+    <VariablesDialog Settings="_variables"
+                     MissingNames="_missingNames"
+                     OnSave="SaveVariables"
+                     OnCancel="() => _editingVariables = false" />
+}
+
+@if (_approval is { } approval)
+{
+    <PromptDialog Title="Enviar variáveis do sistema?"
+                  Message="@($"O valor de {approval.Variables} será enviado para {approval.Address}. Confirme apenas se você confia neste endereço.")"
+                  ConfirmText="Enviar"
+                  OnConfirm="ApproveAndSend"
+                  OnCancel="() => _approval = null" />
 }

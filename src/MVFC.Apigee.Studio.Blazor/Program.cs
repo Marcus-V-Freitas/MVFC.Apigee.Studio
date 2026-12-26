@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.DataProtection;
+
 /// <summary>
 /// Entry point for the MVFC.Apigee.Studio Blazor application.
 /// Configures services, middleware, and application pipeline.
@@ -11,6 +13,8 @@ builder.Services.AddRazorComponents()
                 .AddInteractiveServerComponents()
                 .AddHubOptions(options => options.MaximumReceiveMessageSize = 10 * 1024 * 1024);
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddDataProtection().SetApplicationName("MVFC.Apigee.Studio"); // Otherwise moving the app folder would lose the saved variables.
+builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
 
 /// <summary>
 /// Configures a named HttpClient ("EmulatorRuntime") for reverse proxy to the emulator runtime (default: http://localhost:8998).
@@ -26,7 +30,8 @@ builder.Services.AddHttpClient("ApiClient", client =>
     client.Timeout = TimeSpan.FromSeconds(60)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
     {
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-    });
+    })
+    .RemoveAllLoggers(); // The URL may carry a secret.
 
 /// <summary>
 /// Registers application use cases for dependency injection.
