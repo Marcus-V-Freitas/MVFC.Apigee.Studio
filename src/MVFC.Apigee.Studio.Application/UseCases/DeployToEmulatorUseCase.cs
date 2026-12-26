@@ -22,14 +22,29 @@ public sealed class DeployToEmulatorUseCase(
     /// <param name="environment">The target environment name.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A list of informational messages about the deployment process.</returns>
+    public Task<IReadOnlyList<string>> ExecuteFullAsync(
+        ApigeeWorkspace workspace,
+        string environment,
+        CancellationToken ct = default) =>
+        ExecuteFullAsync(workspace, environment, lintResults: null, ct);
+
+    /// <summary>
+    /// Executes a full deployment reusing the apigeelint results of a previous <see cref="PreDeployAnalysisAsync"/>.
+    /// </summary>
+    /// <param name="workspace">The workspace to deploy.</param>
+    /// <param name="environment">The target environment name.</param>
+    /// <param name="lintResults">The results already shown to the user, or null to run apigeelint now.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A list of informational messages about the deployment process.</returns>
     public async Task<IReadOnlyList<string>> ExecuteFullAsync(
         ApigeeWorkspace workspace,
         string environment,
+        IList<ApigeeLintResult>? lintResults,
         CancellationToken ct = default)
     {
         var messages = new List<string>();
 
-        await RunPreDeployLintAsync(workspace, messages);
+        await AddLintWarningAsync(workspace, lintResults, messages);
         await DeployMainBundleAsync(workspace, environment, ct);
 
         // Give the emulator a moment to activate the proxy before deploying test resources
@@ -84,11 +99,11 @@ public sealed class DeployToEmulatorUseCase(
         return await snapshotRepository.GetDiffAsync(workspace, ct);
     }
 
-    private async Task RunPreDeployLintAsync(ApigeeWorkspace workspace, List<string> messages)
+    private async Task AddLintWarningAsync(ApigeeWorkspace workspace, IList<ApigeeLintResult>? lintResults, List<string> messages)
     {
         try
         {
-            var lintResults = await lintRunner.RunLintAsync(workspace);
+            lintResults ??= await lintRunner.RunLintAsync(workspace);
             var errors = lintResults.SelectMany(r => r.Messages).Count(m => m.Severity == 2);
             if (errors > 0)
             {
@@ -120,20 +135,21 @@ public sealed class DeployToEmulatorUseCase(
 
     private async Task DeployTestResourcesAsync(ApigeeWorkspace workspace, List<string> messages, CancellationToken ct)
     {
-        var testZipPath = await workspaceRepository.BuildTestBundleZipAsync(workspace, ct);
+        string? testZipPath = null;
         try
         {
+            testZipPath = await workspaceRepository.BuildTestBundleZipAsync(workspace, ct);
             _logger.LogDeployingTestResources();
             await emulatorClient.DeployTestDataAsync(testZipPath, ct);
             _logger.LogTestResourcesDeployed();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             messages.Add($"[WARNING] Falha ao enviar recursos de teste: {ex.Message}");
         }
         finally
         {
-            if (File.Exists(testZipPath))
+            if (testZipPath is not null && File.Exists(testZipPath))
                 File.Delete(testZipPath);
         }
     }

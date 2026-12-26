@@ -151,7 +151,6 @@ public partial class ApiClient : ComponentBase, IDisposable
         _isLoading = true;
         _responseState = null;
         _responseBody = string.Empty;
-        StateHasChanged();
 
         try
         {
@@ -166,6 +165,8 @@ public partial class ApiClient : ComponentBase, IDisposable
             {
                 if (header.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) && request.Content != null)
                 {
+                    // Replace defaults such as Content-Type instead of sending two values.
+                    request.Content.Headers.Remove(header.Key);
                     request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
                 else
@@ -187,14 +188,11 @@ public partial class ApiClient : ComponentBase, IDisposable
                 StatusCode = (int)response.StatusCode,
                 StatusName = response.StatusCode.ToString(),
                 IsSuccessStatusCode = response.IsSuccessStatusCode,
-                HeadersString = string.Join('\n', response.Headers.Select(h => $"{h.Key}: {string.Join(", ", h.Value)}")),
+                HeadersString = string.Join('\n', response.Headers.Concat(response.Content.Headers).Select(h => $"{h.Key}: {string.Join(", ", h.Value)}")),
             };
 
             if (IsJsonResponse(response))
-            {
-                using var parsedJson = JsonDocument.Parse(_responseBody);
-                _responseBody = JsonSerializer.Serialize(parsedJson, _options);
-            }
+                _responseBody = FormatJson(_responseBody);
         }
         catch (Exception ex)
         {
@@ -203,6 +201,22 @@ public partial class ApiClient : ComponentBase, IDisposable
         finally
         {
             _isLoading = false;
+        }
+    }
+
+    /// <summary>
+    /// Indents a JSON body. Empty or malformed bodies are returned untouched so the user sees what was received.
+    /// </summary>
+    private string FormatJson(string body)
+    {
+        try
+        {
+            using var parsedJson = JsonDocument.Parse(body);
+            return JsonSerializer.Serialize(parsedJson, _options);
+        }
+        catch (JsonException)
+        {
+            return body;
         }
     }
 
@@ -220,7 +234,9 @@ public partial class ApiClient : ComponentBase, IDisposable
     /// <param name="response">The HTTP response message.</param>
     /// <returns>True if the response is JSON; otherwise, false.</returns>
     private static bool IsJsonResponse(HttpResponseMessage? response) =>
-        response?.Content?.Headers?.ContentType?.MediaType?.Equals("application/json", StringComparison.OrdinalIgnoreCase) == true;
+        response?.Content?.Headers?.ContentType?.MediaType is { } mediaType &&
+        (mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) ||
+         mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Saves the current component state to the session state service.

@@ -11,7 +11,6 @@ public partial class DeploymentPanel : ComponentBase
     private string _deployEnv = "local";
 
     /// <summary>
-    /// <summary>
     /// Indicates if a deployment operation is in progress.
     /// </summary>
     private bool _deploying;
@@ -26,6 +25,14 @@ public partial class DeploymentPanel : ComponentBase
     /// </summary>
     [Parameter]
     public ApigeeWorkspace? Workspace { get; set; }
+
+    /// <summary>
+    /// Changes whenever workspace files change; the diff is recalculated only then.
+    /// </summary>
+    [Parameter]
+    public int ContentVersion { get; set; }
+
+    private (ApigeeWorkspace? Workspace, int Version)? _loaded;
 
     /// <summary>
     /// Use case for orchestrating deployment to the Apigee Emulator.
@@ -49,6 +56,8 @@ public partial class DeploymentPanel : ComponentBase
     private LintResult? _structuralLint;
     private IList<ApigeeLintResult>? _deepLint;
 
+    private static readonly string[] IgnoredFolders = [".git", ".vs", "node_modules"];
+
     /// <summary>
     /// Total number of files in the workspace.
     /// </summary>
@@ -56,26 +65,40 @@ public partial class DeploymentPanel : ComponentBase
 
     protected override async Task OnParametersSetAsync()
     {
+        // The diff hashes every file: skip renders that changed nothing on disk (typing, switching tabs).
+        if (_loaded == (Workspace, ContentVersion))
+            return;
+
+        _loaded = (Workspace, ContentVersion);
         await RefreshDiff();
     }
 
     private async Task RefreshDiff()
     {
         if (Workspace is null) return;
-        _diff = await DeployUseCase.GetPreviewDiffAsync(Workspace);
-        
+
+        try
+        {
+            _diff = await DeployUseCase.GetPreviewDiffAsync(Workspace);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast.ShowWarning("Não foi possível calcular as alterações: " + ex.Message);
+        }
+
         try
         {
             if (Directory.Exists(Workspace.RootPath))
             {
                 _totalFiles = Directory.GetFiles(Workspace.RootPath, "*.*", SearchOption.AllDirectories)
-                    .Count(f => !f.Contains(".git") && !f.Contains(".vs"));
+                    .Count(f => !IsIgnored(Path.GetRelativePath(Workspace.RootPath, f)));
             }
         }
         catch { _totalFiles = 0; }
     }
 
-
+    private static bool IsIgnored(string relativePath) =>
+        relativePath.Split(Path.DirectorySeparatorChar)[..^1].Any(folder => IgnoredFolders.Contains(folder, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Initiates deployment of the entire workspace.
@@ -104,7 +127,7 @@ public partial class DeploymentPanel : ComponentBase
     {
         _showPreview = false;
         if (Workspace is null) return;
-        await RunDeploy(() => DeployUseCase.ExecuteFullAsync(Workspace, _deployEnv));
+        await RunDeploy(() => DeployUseCase.ExecuteFullAsync(Workspace, _deployEnv, _deepLint));
         await RefreshDiff();
     }
 

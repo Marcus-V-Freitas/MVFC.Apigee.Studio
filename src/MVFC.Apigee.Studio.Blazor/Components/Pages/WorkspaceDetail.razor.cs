@@ -111,6 +111,21 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     private string _quickAddCategory = string.Empty;
 
     /// <summary>
+    /// Incremented whenever files change on disk through the Studio, so panels reload only when needed.
+    /// </summary>
+    private int _contentVersion;
+
+    /// <summary>
+    /// Identifies the latest external lint run; results of older runs are discarded.
+    /// </summary>
+    private int _lintRun;
+
+    /// <summary>
+    /// Requests focus for the dialog input on the next render only.
+    /// </summary>
+    private bool _focusDialogInput;
+
+    /// <summary>
     /// Reference to the Monaco editor instance.
     /// </summary>
     private MonacoEditor? _editor;
@@ -176,6 +191,12 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     public required RenamePolicyUseCase RenamePolicyUseCase { get; set; }
 
     /// <summary>
+    /// Navigation manager, used to leave the page when the workspace itself is removed.
+    /// </summary>
+    [Inject]
+    public required NavigationManager Nav { get; set; }
+
+    /// <summary>
     /// The current endpoint structure for the Flow Navigator.
     /// </summary>
     private EndpointStructure? _currentEndpointStructure;
@@ -205,6 +226,8 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
             var activeTab = SessionState.Get<string>($"{wsKey}:activeTab");
             _searchQuery = SessionState.Get<string>($"{wsKey}:search") ?? string.Empty;
             EditorState.RestoreTabs(tabs, activeTab);
+            if (EditorState.ActiveTab is not null)
+                RefreshFlowNavigator(EditorState.ActiveTab.FullPath);
         }
         else
         {
@@ -212,6 +235,7 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         }
 
         EditorState.OnTabsChanged += HandleTabsChanged;
+        EditorState.OnTabContentSynced += HandleTabContentSynced;
     }
 
     private async Task RefreshTree()
@@ -219,24 +243,55 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         if (_workspace is not null)
         {
             _tree = await WorkspaceRepo.LoadTreeAsync(_workspace);
-            StateHasChanged();
+            _contentVersion++;
         }
     }
 
-    private void HandleTabsChanged()
+    // Switching tabs recreates the editor (its @key is the file path), so only a render is needed here.
+    private void HandleTabsChanged() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>
+    /// Pushes content changed outside the editor (e.g., test resources panel) into the visible editor.
+    /// </summary>
+    private void HandleTabContentSynced(EditorTab tab)
     {
         _ = InvokeAsync(async () =>
         {
-            if (EditorState.ActiveTab is not null && _editor is not null)
-            {
-                var editorValue = await _editor.GetValue();
-                if (!string.Equals(editorValue, EditorState.ActiveTab.Content, StringComparison.Ordinal))
-                {
-                    await _editor.SetValue(EditorState.ActiveTab.Content, EditorState.ActiveTab.FullPath);
-                }
-            }
-            StateHasChanged();
+            if (EditorState.ActiveTab == tab && _editor is not null)
+                await _editor.SetValue(tab.Content, tab.FullPath);
         });
+    }
+
+    /// <summary>
+    /// Copies the editor text and dirty flag into the active tab before it is switched, closed or persisted.
+    /// </summary>
+    private async Task CaptureActiveTabAsync()
+    {
+        if (EditorState.ActiveTab is not { } tab || _editor is not { } editor)
+            return;
+
+        var content = await editor.GetValue();
+        var isDirty = await editor.IsDirty();
+        EditorStateService.CaptureTabContent(tab, content, isDirty);
+    }
+
+    /// <summary>
+    /// Keeps the active tab up to date while the user types and refreshes the validation markers.
+    /// </summary>
+    private async Task HandleEditorContentChanged((string FilePath, string Content) change)
+    {
+        // A callback sent just before a tab switch belongs to the previous file.
+        if (EditorState.ActiveTab is not { } tab ||
+            !string.Equals(tab.FullPath, change.FilePath, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var content = change.Content;
+
+        // The callback is debounced: a save or sync may already have handled this exact text.
+        if (!string.Equals(tab.Content, content, StringComparison.Ordinal))
+            EditorStateService.CaptureTabContent(tab, content, isDirty: true);
+
+        await ValidateXmlContentAsync(content);
     }
 
     /// <summary>
@@ -246,16 +301,18 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     /// <param name="firstRender">Indicates whether this is the first render of the component.</param>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_showNewItem)
-        {
-            await Task.Yield();
-            await _newItemInput.FocusAsync();
-        }
+        if (!_focusDialogInput || (!_showNewItem && !_showRename))
+            return;
 
-        if (_showRename)
+        // Focus once per dialog: repeating it on every render would steal focus from the other fields.
+        _focusDialogInput = false;
+        try
         {
-            await Task.Yield();
-            await _renameInput.FocusAsync();
+            await (_showNewItem ? _newItemInput : _renameInput).FocusAsync();
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+            // The dialog may have been closed before the focus request reached the browser.
         }
     }
 
@@ -290,16 +347,9 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     {
         if (EditorState.ActiveTab == tab) return;
 
-        if (EditorState.ActiveTab is not null && _editor is not null)
-        {
-            var content = await _editor.GetValue();
-            var isDirty = await _editor.IsDirty();
-            EditorState.UpdateActiveTabContent(content, isDirty);
-        }
-
+        await CaptureActiveTabAsync();
         EditorState.SwitchToTab(tab);
         RefreshFlowNavigator(tab.FullPath);
-        StateHasChanged();
     }
 
     /// <summary>
@@ -308,29 +358,17 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     /// <param name="tab">The tab to close.</param>
     private async Task CloseTab(EditorTab tab)
     {
-        var isCurrent = EditorState.ActiveTab == tab;
+        if (EditorState.ActiveTab == tab)
+            await CaptureActiveTabAsync();
+
         if (tab.IsDirty)
         {
-            if (isCurrent && _editor is not null)
-                tab.IsDirty = await _editor.IsDirty();
-
-            if (tab.IsDirty)
-            {
-                var discard = await JS.InvokeAsync<bool>("confirm", $"A aba '{tab.FileName}' tem alterações não salvas. Descartar?");
-                if (!discard) return;
-            }
+            var discard = await ConfirmAsync($"A aba '{tab.FileName}' tem alterações não salvas. Descartar?");
+            if (!discard) return;
         }
 
         EditorState.CloseTab(tab);
-        if (EditorState.ActiveTab != null)
-        {
-            RefreshFlowNavigator(EditorState.ActiveTab.FullPath);
-        }
-        else
-        {
-            _currentEndpointStructure = null;
-        }
-        StateHasChanged();
+        RefreshNavigatorForActiveTab();
     }
 
     /// <summary>
@@ -338,30 +376,18 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     /// </summary>
     private async Task CloseOtherTabs(EditorTab keep)
     {
-        if (EditorState.ActiveTab is not null && _editor is not null)
-        {
-            EditorState.ActiveTab.IsDirty = await _editor.IsDirty();
-            EditorState.ActiveTab.Content = await _editor.GetValue();
-        }
+        await CaptureActiveTabAsync();
 
         var toClose = EditorState.OpenTabs.Where(t => t != keep).ToList();
         var dirtyTabs = toClose.Where(t => t.IsDirty).ToList();
         if (dirtyTabs.Count != 0)
         {
-            var discard = await JS.InvokeAsync<bool>("confirm", $"Existem {dirtyTabs.Count} aba(s) com alterações não salvas. Descartar?");
+            var discard = await ConfirmAsync($"Existem {dirtyTabs.Count} aba(s) com alterações não salvas. Descartar?");
             if (!discard) return;
         }
 
         EditorState.CloseOtherTabs(keep);
-        if (EditorState.ActiveTab != null)
-        {
-            RefreshFlowNavigator(EditorState.ActiveTab.FullPath);
-        }
-        else
-        {
-            _currentEndpointStructure = null;
-        }
-        StateHasChanged();
+        RefreshNavigatorForActiveTab();
     }
 
     /// <summary>
@@ -369,22 +395,17 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     /// </summary>
     private async Task CloseAllTabs()
     {
-        if (EditorState.ActiveTab is not null && _editor is not null)
-        {
-            EditorState.ActiveTab.IsDirty = await _editor.IsDirty();
-            EditorState.ActiveTab.Content = await _editor.GetValue();
-        }
+        await CaptureActiveTabAsync();
 
         var dirtyTabs = EditorState.OpenTabs.Where(t => t.IsDirty).ToList();
         if (dirtyTabs.Count != 0)
         {
-            var discard = await JS.InvokeAsync<bool>("confirm", $"Existem {dirtyTabs.Count} aba(s) com alterações não salvas. Descartar?");
+            var discard = await ConfirmAsync($"Existem {dirtyTabs.Count} aba(s) com alterações não salvas. Descartar?");
             if (!discard) return;
         }
 
         EditorState.CloseAllTabs();
         _currentEndpointStructure = null;
-        StateHasChanged();
     }
 
     /// <summary>
@@ -400,21 +421,24 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
             return;
         }
 
-        if (EditorState.ActiveTab is not null && _editor is not null)
+        await CaptureActiveTabAsync();
+
+        string content;
+        try
         {
-            var currentContent = await _editor.GetValue();
-            var currentlyDirty = await _editor.IsDirty();
-            EditorState.UpdateActiveTabContent(currentContent, currentlyDirty);
+            content = await WorkspaceRepo.ReadFileAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast.ShowError("Erro ao abrir o arquivo: " + ex.Message);
+            return;
         }
 
-        var content = await WorkspaceRepo.ReadFileAsync(path);
         EditorState.OpenTab(path, content);
 
         // Populate Flow Navigator if it's an endpoint
 
         RefreshFlowNavigator(path);
-
-        StateHasChanged();
     }
 
     private void RefreshFlowNavigator(string path)
@@ -434,12 +458,21 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         }
     }
 
+    private void RefreshNavigatorForActiveTab()
+    {
+        if (EditorState.ActiveTab is not null)
+            RefreshFlowNavigator(EditorState.ActiveTab.FullPath);
+        else
+            _currentEndpointStructure = null;
+    }
+
     private async Task HandleStepClick(string policyName)
     {
         if (_workspace == null) return;
 
-        // Find the policy file in the workspace
-        var policyFile = Directory.EnumerateFiles(_workspace.RootPath, $"{policyName}.xml", SearchOption.AllDirectories)
+        // Different proxies may have policies with the same name: prefer the bundle being edited.
+        var policyFile = FindPolicyInActiveBundle(policyName)
+            ?? Directory.EnumerateFiles(_workspace.RootPath, $"{policyName}.xml", SearchOption.AllDirectories)
             .FirstOrDefault(p => {
                 var normalized = p.Replace("\\", "/");
                 return normalized.Contains("/apiproxy/policies/", StringComparison.OrdinalIgnoreCase) ||
@@ -457,77 +490,116 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// Looks for a policy next to the endpoint open in the editor (bundle/proxies/x.xml → bundle/policies).
+    /// </summary>
+    private string? FindPolicyInActiveBundle(string policyName)
+    {
+        var bundleDir = Path.GetDirectoryName(Path.GetDirectoryName(EditorState.ActiveTab?.FullPath));
+        if (bundleDir is null)
+            return null;
+
+        var candidate = Path.Combine(bundleDir, "policies", $"{policyName}.xml");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    /// <summary>
     /// Saves the currently active file in the editor and runs lint checks if applicable.
     /// </summary>
     private async Task SaveFile()
     {
-        if (EditorState.ActiveTab is null || _saving || _editor is null)
+        if (EditorState.ActiveTab is not { } tab || _saving || _editor is not { } editor)
             return;
 
         _saving = true;
-        StateHasChanged();
+        string? content;
 
         try
         {
-            var content = await _editor.GetValue();
-
+            content = await editor.GetValue();
+            if (content is null)
+            {
+                Toast.ShowWarning("O editor ainda está carregando. Tente salvar novamente.");
+                return;
+            }
 
             await ValidateXmlContentAsync(content);
 
             // 2. Persist to disk
-            await WorkspaceRepo.SaveFileAsync(EditorState.ActiveTab.FullPath, content);
-            await _editor.ClearDirty();
-            EditorState.UpdateActiveTabContent(content, isDirty: false);
-            Toast.ShowSuccess("✔ Arquivo salvo com sucesso!");
+            await WorkspaceRepo.SaveFileAsync(tab.FullPath, content);
 
-            await RunExternalLintingAsync();
+            // Text typed while the file was being written is still unsaved.
+            var current = EditorState.ActiveTab == tab ? await editor.GetValue() : tab.Content;
+            tab.Content = current ?? content;
+            tab.IsDirty = !string.Equals(tab.Content, content, StringComparison.Ordinal);
+            if (!tab.IsDirty && EditorState.ActiveTab == tab)
+                await editor.ClearDirty();
+
+            _contentVersion++;
+            if (EditorState.ActiveTab == tab)
+                RefreshFlowNavigator(tab.FullPath);
+            Toast.ShowSuccess("✔ Arquivo salvo com sucesso!");
         }
         catch (Exception ex)
         {
             Toast.ShowError("Erro ao salvar: " + ex.Message);
+            return;
         }
         finally
         {
             _saving = false;
         }
+
+        // The external linter may take seconds: release the save button first.
+        StateHasChanged();
+        await RunExternalLintingAsync(tab, content);
     }
 
     private async Task ValidateXmlContentAsync(string content)
     {
-        if (EditorState.ActiveTab!.FullPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+        if (EditorState.ActiveTab is null || _editor is null)
+            return;
+
+        if (EditorState.ActiveTab.FullPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
         {
-            var policyType = XmlPolicyTypeInferer.Infer(content);
-            if (!string.IsNullOrEmpty(policyType))
-            {
-                var validationErrors = PolicyValidator.Validate(content, policyType);
-                if (validationErrors.Count > 0)
-                {
-                    await _editor!.SetMarkers(validationErrors);
-                }
-                else
-                {
-                    await _editor!.ClearMarkers();
-                }
-            }
+            var validationErrors = ValidatePolicy(content);
+            if (validationErrors.Count > 0)
+                await _editor.SetMarkers(validationErrors);
             else
-            {
-                await _editor!.ClearMarkers();
-            }
+                await _editor.ClearMarkers();
         }
     }
 
-    private async Task RunExternalLintingAsync()
+    /// <summary>
+    /// Runs apigeelint for the saved file and shows its messages together with the schema validation errors.
+    /// </summary>
+    private async Task RunExternalLintingAsync(EditorTab tab, string content)
     {
-        if (_workspace != null && EditorState.ActiveTab!.FullPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
-        {
-            var lintResults = await LintRunner.RunLintAsync(_workspace, EditorState.ActiveTab.FullPath);
-            var activeFileLint = lintResults.FirstOrDefault();
-            if (activeFileLint != null && activeFileLint.Messages.Count != 0)
-            {
-                // Merge or replace markers? For now, we combine them if we want, 
-                // but since setMarkers replaces the set for the owner, we'd need to be careful.
-            }
-        }
+        if (_workspace is null || !tab.FullPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var run = ++_lintRun;
+        var lintResults = await LintRunner.RunLintAsync(_workspace, tab.FullPath);
+
+        // Ignore results that no longer describe what is on screen.
+        if (run != _lintRun || EditorState.ActiveTab != tab || _editor is null ||
+            !string.Equals(tab.Content, content, StringComparison.Ordinal))
+            return;
+
+        var lintMarkers = lintResults
+            .SelectMany(r => r.Messages)
+            .Select(m => new PolicyValidationError(m.Line, m.Column, $"apigeelint: {m.Message}", m.Severity == 2 ? "error" : "warning"))
+            .ToList();
+        if (lintMarkers.Count > 0)
+            await _editor.SetMarkers([.. ValidatePolicy(content), .. lintMarkers]);
+    }
+
+    /// <summary>
+    /// Validates the content against the schema of its policy type, if there is one.
+    /// </summary>
+    private IReadOnlyList<PolicyValidationError> ValidatePolicy(string content)
+    {
+        var policyType = XmlPolicyTypeInferer.Infer(content);
+        return string.IsNullOrEmpty(policyType) ? [] : PolicyValidator.Validate(content, policyType);
     }
 
     /// <summary>
@@ -548,13 +620,21 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
             return;
 
         var fileName = EditorState.ActiveTab.FileName;
-        var confirm = await JS.InvokeAsync<bool>("confirm", $"Remover arquivo '{fileName}'?");
+        var confirm = await ConfirmAsync($"Remover arquivo '{fileName}'?");
         if (!confirm) return;
 
-        await WorkspaceRepo.DeleteFileAsync(EditorState.ActiveTab.FullPath);
-        EditorState.CloseTab(EditorState.ActiveTab);
-        _tree = await WorkspaceRepo.LoadTreeAsync(_workspace);
-        Toast.ShowSuccess($"✔ Arquivo '{fileName}' removido.");
+        try
+        {
+            await WorkspaceRepo.DeleteFileAsync(EditorState.ActiveTab.FullPath);
+            EditorState.CloseTab(EditorState.ActiveTab);
+            RefreshNavigatorForActiveTab();
+            await RefreshTree();
+            Toast.ShowSuccess($"✔ Arquivo '{fileName}' removido.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast.ShowError("Erro ao remover: " + ex.Message);
+        }
     }
 
     /// <summary>
@@ -564,28 +644,28 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     {
         GC.SuppressFinalize(this);
         EditorState.OnTabsChanged -= HandleTabsChanged;
+        EditorState.OnTabContentSynced -= HandleTabContentSynced;
 
-        if (EditorState.ActiveTab is not null && _editor is not null)
-        {
-            try
-            {
-                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-                var isDirtyTask = _editor.IsDirty();
-                var contentTask = _editor.GetValue();
-
-                if (await Task.WhenAny(Task.WhenAll(isDirtyTask, contentTask), Task.Delay(500, cts.Token)) == Task.WhenAll(isDirtyTask, contentTask))
-                {
-                    EditorState.ActiveTab.IsDirty = await isDirtyTask;
-                    EditorState.ActiveTab.Content = await contentTask;
-                }
-            }
-            catch { /* ignore JS disconnected errors during disposal */ }
-        }
-
+        // Persist before the first await: the next page may already be using the shared editor state.
+        // The tabs are stored by reference, so the text captured below is kept as well.
         var wsKey = $"workspace:{WorkspaceName}";
+        var activeTab = EditorState.ActiveTab;
         SessionState.Set($"{wsKey}:tabs", EditorState.OpenTabs.ToList());
-        SessionState.Set($"{wsKey}:activeTab", EditorState.ActiveTab?.FullPath);
+        SessionState.Set($"{wsKey}:activeTab", activeTab?.FullPath);
         SessionState.Set($"{wsKey}:search", _searchQuery);
+
+        if (activeTab is null || _editor is null)
+            return;
+
+        try
+        {
+            // Both calls are sent before the editor itself is disposed.
+            var contentTask = _editor.GetValue();
+            var isDirtyTask = _editor.IsDirty();
+            await Task.WhenAll(contentTask, isDirtyTask).WaitAsync(TimeSpan.FromMilliseconds(500));
+            EditorStateService.CaptureTabContent(activeTab, await contentTask, await isDirtyTask);
+        }
+        catch { /* ignore JS disconnected errors during disposal */ }
     }
 
     /// <summary>
@@ -625,6 +705,7 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
 
         _renameNewName = Path.GetFileNameWithoutExtension(_contextMenuItem.Name);
         _showRename = true;
+        _focusDialogInput = true;
     }
 
     private async Task HandleRenameKey(KeyboardEventArgs e)
@@ -649,29 +730,57 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
 
 
             var oldName = Path.GetFileNameWithoutExtension(_contextMenuItem.Name);
-            var modifiedFiles = await RenamePolicyUseCase.ExecuteAsync(_workspace.RootPath, proxyName, oldName, _renameNewName);
+            var newName = _renameNewName.Trim();
+            if (string.Equals(oldName, newName, StringComparison.Ordinal))
+            {
+                _showRename = false;
+                return;
+            }
+
+            // The rename rewrites files of this bundle on disk; unsaved edits to them would be lost or undo it.
+            var bundleDir = Path.GetDirectoryName(Path.GetDirectoryName(_contextMenuItem.FullPath))!;
+            await CaptureActiveTabAsync();
+            if (EditorState.OpenTabs.Any(t => t.IsDirty && t.FullPath.StartsWith(bundleDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            {
+                Toast.ShowWarning("Salve as abas abertas deste proxy antes de renomear a policy.");
+                return;
+            }
+
+            var modifiedFiles = await RenamePolicyUseCase.ExecuteAsync(_workspace.RootPath, proxyName, oldName, newName);
 
             _showRename = false;
             await RefreshTree();
             Toast.ShowSuccess($"✔ Policy renomeada. {modifiedFiles.Count} arquivo(s) atualizados.");
 
-            // If the renamed file was open, we need to update its tab
-            var oldPath = _contextMenuItem.FullPath;
-            var newPath = Path.Combine(Path.GetDirectoryName(oldPath)!, $"{_renameNewName}.xml");
-
-
-            var openTab = EditorState.OpenTabs.FirstOrDefault(t => string.Equals(t.FullPath, oldPath, StringComparison.OrdinalIgnoreCase));
-            if (openTab != null)
-            {
-                // Simple approach: Close and reopen or just reload
-                EditorState.CloseTab(openTab);
-                await LoadFile(newPath);
-            }
+            await ReloadRenamedTabsAsync(_contextMenuItem.FullPath, newName, bundleDir, modifiedFiles);
         }
         catch (Exception ex)
         {
             Toast.ShowError("Erro ao renomear: " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Updates the open tabs affected by a policy rename: the policy itself and the endpoints that reference it.
+    /// </summary>
+    private async Task ReloadRenamedTabsAsync(string oldPath, string newName, string bundleDir, IReadOnlyList<string> modifiedFiles)
+    {
+        var newPath = Path.Combine(Path.GetDirectoryName(oldPath)!, $"{newName}.xml");
+        var openTab = EditorState.OpenTabs.FirstOrDefault(t => string.Equals(t.FullPath, oldPath, StringComparison.OrdinalIgnoreCase));
+        if (openTab is not null)
+        {
+            EditorState.CloseTab(openTab);
+            await LoadFile(newPath);
+        }
+
+        var openEndpoints = modifiedFiles
+            .Select(file => Path.Combine(bundleDir, file))
+            .Where(path => EditorState.OpenTabs.Any(t => string.Equals(t.FullPath, path, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        foreach (var path in openEndpoints)
+            EditorState.SyncTabContent(path, await WorkspaceRepo.ReadFileAsync(path));
+
+        RefreshNavigatorForActiveTab();
     }
 
     /// <summary>
@@ -693,23 +802,42 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         if (_contextMenuItem is null || _workspace is null) return;
 
         var fileName = _contextMenuItem.Name;
-        var confirm = await JS.InvokeAsync<bool>("confirm", $"Remover '{fileName}'?");
+        var isWorkspaceRoot = string.Equals(_contextMenuItem.FullPath, _workspace.RootPath, StringComparison.OrdinalIgnoreCase);
+        var confirm = await ConfirmAsync(isWorkspaceRoot
+            ? $"Remover o workspace inteiro '{fileName}' e todo o seu conteúdo?"
+            : $"Remover '{fileName}'?");
         if (!confirm) return;
 
-        if (_contextMenuItem.Type is WorkspaceItemType.Directory or WorkspaceItemType.Environment or WorkspaceItemType.ApiProxy or WorkspaceItemType.SharedFlow)
+        try
         {
-            await WorkspaceRepo.DeleteDirectoryAsync(_contextMenuItem.FullPath);
-        }
-        else
-        {
-            await WorkspaceRepo.DeleteFileAsync(_contextMenuItem.FullPath);
-            var tab = EditorState.OpenTabs.FirstOrDefault(t => string.Equals(t.FullPath, _contextMenuItem.FullPath, StringComparison.OrdinalIgnoreCase));
-            if (tab is not null) EditorState.CloseTab(tab);
-        }
+            if (isWorkspaceRoot)
+            {
+                WorkspaceRepo.Delete(_workspace);
+                EditorState.CloseAllTabs();
+                SessionState.Set("global:lastWorkspace", string.Empty);
+                Nav.NavigateTo("/");
+                return;
+            }
 
-        _tree = await WorkspaceRepo.LoadTreeAsync(_workspace);
-        Toast.ShowSuccess($"✔ '{fileName}' removido.");
-        StateHasChanged();
+            await DeleteItemAsync(_contextMenuItem);
+            await RefreshTree();
+            Toast.ShowSuccess($"✔ '{fileName}' removido.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast.ShowError("Erro ao remover: " + ex.Message);
+        }
+    }
+
+    private async Task DeleteItemAsync(WorkspaceItem item)
+    {
+        if (item.Type is WorkspaceItemType.File)
+            await WorkspaceRepo.DeleteFileAsync(item.FullPath);
+        else
+            await WorkspaceRepo.DeleteDirectoryAsync(item.FullPath);
+
+        EditorState.CloseTabsUnder(item.FullPath);
+        RefreshNavigatorForActiveTab();
     }
 
     /// <summary>
@@ -728,8 +856,13 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         _targetDirContext = targetDir;
         _newItemIsDir = isDir;
         _newItemName = _newItemError = string.Empty;
-        _selectedNewItemPath = null;
         _showNewItem = true;
+        _focusDialogInput = true;
+
+        // Without an explicit target the dialog shows a destination picker: preselect the folder that will be used.
+        _selectedNewItemPath = null;
+        if (targetDir is null)
+            _selectedNewItemPath = GetBasePathForNewItem();
     }
 
     /// <summary>
@@ -778,7 +911,7 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
             }
 
             _showNewItem = false;
-            _tree = await WorkspaceRepo.LoadTreeAsync(_workspace);
+            await RefreshTree();
         }
         catch (Exception ex)
         {
@@ -805,7 +938,7 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
         {
             if (_targetDirContext.Type == WorkspaceItemType.File)
                 return Path.GetDirectoryName(_targetDirContext.FullPath)!;
-            return _contextMenuItem!.FullPath;
+            return _targetDirContext.FullPath;
         }
 
         if (EditorState.ActiveTab is not null)
@@ -836,13 +969,22 @@ public partial class WorkspaceDetail : ComponentBase, IAsyncDisposable
     /// <param name="path">The path of the created item.</param>
     private async Task OnItemCreated(string? path)
     {
-        if (_workspace is not null)
-            _tree = await WorkspaceRepo.LoadTreeAsync(_workspace);
+        await RefreshTree();
 
         if (!string.IsNullOrEmpty(path))
             await LoadFile(path);
+    }
 
-        StateHasChanged();
+    private async Task<bool> ConfirmAsync(string message)
+    {
+        try
+        {
+            return await JS.InvokeAsync<bool>("confirm", message);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

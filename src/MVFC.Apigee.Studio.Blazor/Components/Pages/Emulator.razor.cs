@@ -10,6 +10,11 @@ public partial class Emulator : ComponentBase, IDisposable
     private bool _disposed;
 
     /// <summary>
+    /// Cancels the wait for the emulator to become ready, when one is in progress.
+    /// </summary>
+    private Action? _cancelWait;
+
+    /// <summary>
     /// Indicates if the emulator is alive (reachable and running).
     /// </summary>
     private bool _alive;
@@ -91,6 +96,12 @@ public partial class Emulator : ComponentBase, IDisposable
     public required IApigeeEmulatorClient EmulatorClient { get; set; }
 
     /// <summary>
+    /// Use case that waits for the emulator to answer after a start.
+    /// </summary>
+    [Inject]
+    public required WaitForEmulatorUseCase WaitForEmulator { get; set; }
+
+    /// <summary>
     /// Application configuration provider.
     /// </summary>
     [Inject]
@@ -101,6 +112,12 @@ public partial class Emulator : ComponentBase, IDisposable
     /// </summary>
     [Inject]
     public required SessionStateService SessionState { get; set; }
+
+    /// <summary>
+    /// Service for displaying toast notifications.
+    /// </summary>
+    [Inject]
+    public required ToastService Toast { get; set; }
 
     /// <summary>
     /// Indicates if deployment actions should be disabled (when deploying or emulator is not alive).
@@ -136,8 +153,8 @@ public partial class Emulator : ComponentBase, IDisposable
             _env = SessionState.Get<string>("emulator:env") ?? "local";
         }
 
-        await LoadImages();
-        await Check();
+        _checking = true;
+        await Task.WhenAll(Check(), LoadImages());
     }
 
     /// <summary>
@@ -172,24 +189,12 @@ public partial class Emulator : ComponentBase, IDisposable
             return;
         }
 
-        _dockerBusy = true;
-        _dockerMessage = string.Empty;
-        _dockerError = false;
-        try
+        await RunDockerAsync("iniciar", async () =>
         {
             await EmulatorClient.StartContainerAsync(_image);
-            _dockerMessage = "\u2714 Container iniciado.";
-            await Check();
-        }
-        catch (Exception ex)
-        {
-            _dockerMessage = "\u2718 Erro ao iniciar: " + ex.Message;
-            _dockerError = true;
-        }
-        finally
-        {
-            _dockerBusy = false;
-        }
+            return "\u2714 Container iniciado.";
+        });
+        await WaitUntilReadyAsync();
     }
 
     /// <summary>
@@ -197,18 +202,47 @@ public partial class Emulator : ComponentBase, IDisposable
     /// </summary>
     private async Task StopContainer()
     {
+        await RunDockerAsync("parar", async () =>
+        {
+            await EmulatorClient.StopContainerAsync();
+            return "\u2714 Container parado.";
+        });
+        await Check();
+    }
+
+    /// <summary>
+    /// Restarts the emulator Docker container (Stops then Starts).
+    /// </summary>
+    private async Task RestartContainer()
+    {
+        await RunDockerAsync("reiniciar", async () =>
+        {
+            _dockerMessage = "Reiniciando...";
+            await EmulatorClient.StopContainerAsync();
+            await EmulatorClient.StartContainerAsync(_image);
+            return "\u2714 Container reiniciado.";
+        });
+        await WaitUntilReadyAsync();
+    }
+
+    /// <summary>
+    /// Runs a Docker operation, ending any wait for a previous start, and reports its result.
+    /// </summary>
+    /// <param name="verb">What the operation does, for the error message.</param>
+    /// <param name="operation">The operation; returns the success message.</param>
+    private async Task RunDockerAsync(string verb, Func<Task<string>> operation)
+    {
+        _cancelWait?.Invoke();
         _dockerBusy = true;
         _dockerMessage = string.Empty;
         _dockerError = false;
         try
         {
-            await EmulatorClient.StopContainerAsync();
-            _dockerMessage = "\u2714 Container parado.";
-            await Check();
+            _dockerMessage = await operation();
         }
         catch (Exception ex)
         {
-            _dockerMessage = "\u2718 Erro ao parar: " + ex.Message;
+            _dockerMessage = $"\u2718 Erro ao {verb}: " + ex.Message;
             _dockerError = true;
         }
         finally
@@ -218,32 +252,42 @@ public partial class Emulator : ComponentBase, IDisposable
     }
 
     /// <summary>
-    /// Restarts the emulator Docker container (Stops then Starts).
+    /// Waits for the emulator to answer after a start. The buttons stay enabled so the user can stop it meanwhile.
     /// </summary>
-    private async Task RestartContainer()
+    private async Task WaitUntilReadyAsync()
     {
-        _dockerBusy = true;
-        _dockerMessage = string.Empty;
-        _dockerError = false;
+        if (_dockerError || _disposed)
+            return;
+
+        var started = _dockerMessage;
+        using var cts = new CancellationTokenSource();
+        Action cancel = cts.Cancel;
+        _cancelWait = cancel;
+        _alive = false;
+        _dockerMessage = started + " Aguardando o emulator ficar pronto...";
+        StateHasChanged();
+
         try
         {
-            _dockerMessage = "Reiniciando...";
-            StateHasChanged();
-            
-            await EmulatorClient.StopContainerAsync();
-            await EmulatorClient.StartContainerAsync(_image);
-            
-            _dockerMessage = "\u2714 Container reiniciado.";
+            var timeout = TimeSpan.FromSeconds(Config.GetValue("ApigeeEmulator:StartupTimeoutSeconds", 120));
+            var readiness = await WaitForEmulator.ExecuteAsync(timeout, TimeSpan.FromSeconds(2), cts.Token);
+            _dockerError = readiness != EmulatorReadiness.Ready;
+            _dockerMessage = readiness switch
+            {
+                EmulatorReadiness.Ready => started + " Emulator pronto.",
+                EmulatorReadiness.ContainerExited => "\u2718 O container encerrou durante a inicialização. Verifique a imagem e as portas.",
+                _ => $"\u2718 O container está rodando, mas o emulator não respondeu em {timeout.TotalSeconds:0} s. Use Refresh para verificar de novo.",
+            };
             await Check();
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            _dockerMessage = "\u2718 Erro ao reiniciar: " + ex.Message;
-            _dockerError = true;
+            // Another Docker operation started or the page was closed.
         }
         finally
         {
-            _dockerBusy = false;
+            if (_cancelWait == cancel)
+                _cancelWait = null;
         }
     }
 
@@ -289,8 +333,7 @@ public partial class Emulator : ComponentBase, IDisposable
         try
         {
             await EmulatorClient.ResetAsync();
-            _statusError = "Emulator resetado com sucesso."; // Using error field to show success briefly, or a specific msg var
-            // Actually, let's just clear errors and maybe refresh status.
+            Toast.ShowSuccess("Emulator resetado com sucesso.");
             await Check();
         }
         catch (Exception ex)
@@ -354,6 +397,7 @@ public partial class Emulator : ComponentBase, IDisposable
 
         if (disposing)
         {
+            _cancelWait?.Invoke();
             SessionState.Set("emulator:image", _image);
             SessionState.Set("emulator:zipPath", _zipPath);
             SessionState.Set("emulator:env", _env);

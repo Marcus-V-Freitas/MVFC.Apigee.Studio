@@ -32,6 +32,11 @@ public sealed class EditorStateService
     public event Action? OnTabsChanged;
 
     /// <summary>
+    /// Event triggered when the content of an open tab was replaced from outside the editor.
+    /// </summary>
+    public event Action<EditorTab>? OnTabContentSynced;
+
+    /// <summary>
     /// Opens a tab for the specified file path and content.
     /// If the tab is already open, it becomes the active tab; otherwise, a new tab is created and activated.
     /// </summary>
@@ -103,6 +108,37 @@ public sealed class EditorStateService
     }
 
     /// <summary>
+    /// Stores the text captured from the editor. Unsaved changes stay flagged until the tab is saved or synced,
+    /// because the editor forgets its own dirty flag whenever it is recreated for another tab.
+    /// </summary>
+    /// <param name="tab">The tab shown in the editor when the text was captured.</param>
+    /// <param name="content">The captured text, or null when the editor was not available.</param>
+    /// <param name="isDirty">Whether the editor reported changes since it was created.</param>
+    public static void CaptureTabContent(EditorTab tab, string? content, bool isDirty)
+    {
+        if (content is null)
+            return;
+
+        tab.Content = content;
+        tab.IsDirty |= isDirty;
+    }
+
+    /// <summary>
+    /// Closes the tab of the specified path and, when it is a folder, the tabs of every file inside it.
+    /// </summary>
+    /// <param name="path">The full path of the removed file or folder.</param>
+    public void CloseTabsUnder(string path)
+    {
+        var prefix = Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar;
+        var toClose = _openTabs.Where(t =>
+            string.Equals(t.FullPath, path, StringComparison.OrdinalIgnoreCase) ||
+            t.FullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        foreach (var tab in toClose)
+            CloseTab(tab);
+    }
+
+    /// <summary>
     /// Clears the dirty state of the tab with the specified file path.
     /// </summary>
     /// <param name="path">The full file path of the tab to update.</param>
@@ -128,6 +164,7 @@ public sealed class EditorStateService
         {
             tab.Content = content;
             tab.IsDirty = false;
+            OnTabContentSynced?.Invoke(tab);
             OnTabsChanged?.Invoke();
         }
     }

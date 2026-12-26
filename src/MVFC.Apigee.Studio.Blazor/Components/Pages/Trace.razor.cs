@@ -67,6 +67,11 @@ public partial class Trace : ComponentBase, IAsyncDisposable
     private List<TraceTransaction> _transactions = [];
 
     /// <summary>
+    /// IDs of the transactions hidden by "Limpar": the emulator keeps returning everything captured in the session.
+    /// </summary>
+    private HashSet<string> _clearedIds = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// List of available workspaces.
     /// </summary>
     private IReadOnlyList<ApigeeWorkspace> _workspaces = [];
@@ -133,6 +138,7 @@ public partial class Trace : ComponentBase, IAsyncDisposable
             _environments = SessionState.Get<List<string>>("trace:environments") ?? [];
             _activeTab = SessionState.Get<string>("trace:activeTab") ?? "trace";
             _transactions = SessionState.Get<List<TraceTransaction>>("trace:transactions") ?? [];
+            _clearedIds = SessionState.Get<HashSet<string>>("trace:clearedIds") ?? _clearedIds;
             _session = SessionState.Get<TraceSession>("trace:session");
             _isTracing = SessionState.Get<bool>("trace:isTracing");
 
@@ -211,11 +217,9 @@ public partial class Trace : ComponentBase, IAsyncDisposable
         _pollCts = new CancellationTokenSource();
         var ct = _pollCts.Token;
 
-        StateHasChanged();
-
         try
         {
-            var deployedApis = await TraceClient.ListDeployedApisAsync("local", ct);
+            var deployedApis = await TraceClient.ListDeployedApisAsync(_envName, ct);
             var isDeployed = deployedApis.Any(a => string.Equals(a.ApiProxy, _proxyName, StringComparison.OrdinalIgnoreCase));
 
             if (!isDeployed)
@@ -239,7 +243,8 @@ public partial class Trace : ComponentBase, IAsyncDisposable
 
             _session = await Emulator.StartTraceAsync(_proxyName, ct);
             _isTracing = true;
-            _transactions.Clear();
+            _transactions = [];
+            _clearedIds.Clear();
 
             _pollTask = PollLoopAsync(ct);
 
@@ -299,8 +304,8 @@ public partial class Trace : ComponentBase, IAsyncDisposable
     /// </summary>
     private void ClearTransactions()
     {
-        _transactions.Clear();
-        StateHasChanged();
+        _clearedIds.UnionWith(_transactions.Select(t => t.MessageId));
+        _transactions = [];
     }
 
     /// <summary>
@@ -309,39 +314,45 @@ public partial class Trace : ComponentBase, IAsyncDisposable
     /// <param name="ct">Cancellation token for stopping the polling loop.</param>
     private async Task PollLoopAsync(CancellationToken ct)
     {
+        var pollFailed = false;
+
         while (!ct.IsCancellationRequested && _session is not null)
         {
             try
             {
                 var txs = await Emulator.GetTraceTransactionsAsync(_session.SessionId, ct);
-                _transactions = [.. txs];
-                await InvokeAsync(StateHasChanged);
+                _transactions = [.. txs.Where(t => !_clearedIds.Contains(t.MessageId))];
+
+                if (pollFailed)
+                {
+                    pollFailed = false;
+                    _error = null;
+                    _isError = false;
+                }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                break;
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                // Do not call StopTraceInternalAsync here: it awaits this very loop and would never finish.
+                _session = null;
+                _isTracing = false;
+                _error = "Sessão de trace expirada ou não encontrada no emulador.";
+                _isError = true;
+                await InvokeAsync(StateHasChanged);
                 break;
             }
             catch (Exception ex)
             {
-                var isNotFound = ex.Message.Contains("NotFound", StringComparison.OrdinalIgnoreCase);
-
-                await InvokeAsync(async () =>
-                {
-                    if (isNotFound)
-                    {
-                        _error = "Sessão de trace expirada ou não encontrada no emulador.";
-                        _isError = true;
-                        await StopTraceInternalAsync();
-                    }
-                    else
-                    {
-                        _error = "Erro no polling: " + ex.Message;
-                    }
-                    StateHasChanged();
-                });
-                break;
+                // Transient failure (timeout, emulator restarting): keep polling until the user stops.
+                pollFailed = true;
+                _error = "Erro no polling (nova tentativa em instantes): " + ex.Message;
+                _isError = true;
             }
 
+            await InvokeAsync(StateHasChanged);
             await Task.Delay(2_000, ct);
         }
     }
@@ -379,8 +390,8 @@ public partial class Trace : ComponentBase, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         GC.SuppressFinalize(this);
-        await CancelPollAsync();
 
+        // Persist before awaiting: the user may come back before the polling loop finishes.
         SessionState.Set("trace:workspacePath", _selectedWorkspacePath);
         SessionState.Set("trace:proxyName", _proxyName);
         SessionState.Set("trace:envName", _envName);
@@ -389,6 +400,9 @@ public partial class Trace : ComponentBase, IAsyncDisposable
         SessionState.Set("trace:activeTab", _activeTab);
         SessionState.Set("trace:transactions", _transactions);
         SessionState.Set("trace:session", _session);
+        SessionState.Set("trace:clearedIds", _clearedIds);
         SessionState.Set("trace:isTracing", _isTracing);
+
+        await CancelPollAsync();
     }
 }

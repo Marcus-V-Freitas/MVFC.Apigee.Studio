@@ -5,6 +5,8 @@ namespace MVFC.Apigee.Studio.Infrastructure.Validators;
 /// </summary>
 public sealed class BundleLinter : IBundleLinter
 {
+    private static readonly string[] XmlFolders = ["policies", "proxies", "targets"];
+
     /// <summary>
     /// Performs structural linting on the specified proxy bundle.
     /// </summary>
@@ -103,13 +105,15 @@ public sealed class BundleLinter : IBundleLinter
     }
 
     /// <summary>
-    /// Validates that all policy XML files are well-formed.
+    /// Validates that all policy and endpoint XML files are well-formed.
     /// </summary>
     private static void ValidateXmlWellFormedness(string root, List<LintIssue> issues)
     {
-        var policiesDir = Path.Combine(root, "policies");
-        var policyFiles = Directory.Exists(policiesDir) ? Directory.GetFiles(policiesDir, "*.xml") : [];
-        foreach (var policyFile in policyFiles)
+        var xmlFiles = XmlFolders
+            .Select(folder => Path.Combine(root, folder))
+            .Where(Directory.Exists)
+            .SelectMany(folder => Directory.GetFiles(folder, "*.xml"));
+        foreach (var policyFile in xmlFiles)
         {
             if (!IsWellFormedXml(policyFile, out var xmlError))
             {
@@ -128,7 +132,8 @@ public sealed class BundleLinter : IBundleLinter
             var doc = XDocument.Load(endpointPath);
             return [.. doc.Descendants("Step")
                       .SelectMany(s => s.Elements("Name"))
-                      .Select(n => n.Value)
+                      .Select(n => n.Value.Trim())
+                      .Where(n => n.Length > 0)
                       .Distinct(StringComparer.OrdinalIgnoreCase),];
         }
         catch

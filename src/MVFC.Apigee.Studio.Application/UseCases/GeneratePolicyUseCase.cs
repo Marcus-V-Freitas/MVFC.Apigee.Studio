@@ -17,7 +17,7 @@ public sealed class GeneratePolicyUseCase(
     /// <param name="forcedXmlContent">Optional. If provided, this XML content will be used instead of generating from the template.</param>
     /// <param name="ct">Optional. Cancellation token for the operation.</param>
     /// <returns>The absolute path to the generated policy XML file.</returns>
-    /// <exception cref="InvalidOperationException">Thrown if the specified template is not found.</exception>
+    /// <exception cref="InvalidOperationException">Thrown if the specified template is not found or the policy file already exists.</exception>
     public async Task<string> ExecuteAtPathAsync(
         string absolutePoliciesFolder,
         string templateName,
@@ -33,10 +33,16 @@ public sealed class GeneratePolicyUseCase(
             : templateRepository.GeneratePolicyXml(template, parameters);
 
         var policyName = parameters.TryGetValue("PolicyName", out var policyNameValue) && !string.IsNullOrWhiteSpace(policyNameValue)
-            ? policyNameValue
+            ? policyNameValue.Trim()
             : templateName;
 
+        if (policyName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new ArgumentException($"Nome de política inválido: '{policyName}'.", nameof(parameters));
+
         var outputPath = Path.Combine(absolutePoliciesFolder, $"{policyName}.xml");
+        if (File.Exists(outputPath))
+            throw new InvalidOperationException($"Já existe uma política chamada '{policyName}' neste local.");
+
         Directory.CreateDirectory(absolutePoliciesFolder);
         await workspaceRepository.SaveFileAsync(outputPath, xmlContent, ct);
 

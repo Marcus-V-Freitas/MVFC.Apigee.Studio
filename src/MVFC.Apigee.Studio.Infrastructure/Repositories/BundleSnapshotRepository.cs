@@ -33,21 +33,39 @@ public sealed class BundleSnapshotRepository : IBundleSnapshotRepository
             return new BundleDiff([.. allFiles.Keys], [], []);
         }
 
-        var json = await File.ReadAllTextAsync(snapshotPath, ct);
-        var snapshot = JsonSerializer.Deserialize<SnapshotMetadata>(json);
-        if (snapshot == null)
-            return new BundleDiff([], [], []);
-
         var currentHashes = await CalculateHashesAsync(workspace, ct);
+        var previousHashes = await LoadSnapshotHashesAsync(snapshotPath, ct);
 
-        var added = currentHashes.Keys.Except(snapshot.FileHashes.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var removed = snapshot.FileHashes.Keys.Except(currentHashes.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+        var added = currentHashes.Keys.Except(previousHashes.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+        var removed = previousHashes.Keys.Except(currentHashes.Keys, StringComparer.OrdinalIgnoreCase).ToList();
         var modified = currentHashes.Keys
-            .Intersect(snapshot.FileHashes.Keys, StringComparer.OrdinalIgnoreCase)
-            .Where(file => !string.Equals(currentHashes[file], snapshot.FileHashes[file], StringComparison.Ordinal))
+            .Intersect(previousHashes.Keys, StringComparer.OrdinalIgnoreCase)
+            .Where(file => !string.Equals(currentHashes[file], previousHashes[file], StringComparison.Ordinal))
             .ToList();
 
         return new BundleDiff(added, modified, removed);
+    }
+
+    /// <summary>
+    /// Loads the hashes of the last deployment with case-insensitive keys, matching the current hashes.
+    /// An unreadable snapshot is treated as "never deployed" so it cannot block new deployments.
+    /// </summary>
+    private static async Task<Dictionary<string, string>> LoadSnapshotHashesAsync(string snapshotPath, CancellationToken ct)
+    {
+        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var json = await File.ReadAllTextAsync(snapshotPath, ct);
+            foreach (var (file, hash) in JsonSerializer.Deserialize<SnapshotMetadata>(json)?.FileHashes ?? new Dictionary<string, string>(StringComparer.Ordinal))
+                hashes[file] = hash;
+        }
+        catch (JsonException)
+        {
+            hashes.Clear();
+        }
+
+        return hashes;
     }
 
     /// <summary>
@@ -79,17 +97,17 @@ public sealed class BundleSnapshotRepository : IBundleSnapshotRepository
             }
         }
 
-        // 2. Check for flat structure: apiproxy/ (at root)
-        var flatProxyDir = Path.Combine(workspace.RootPath, "apiproxy");
-        if (Directory.Exists(flatProxyDir))
+        // 2. Check for flat structure: apiproxy/ or sharedflowbundle/ (at root)
+        foreach (var flatName in new[] { "apiproxy", "sharedflowbundle" })
         {
-            foreach (var file in Directory.EnumerateFiles(flatProxyDir, searchPattern, SearchOption.AllDirectories))
+            var flatDir = Path.Combine(workspace.RootPath, flatName);
+            if (!Directory.Exists(flatDir))
+                continue;
+
+            foreach (var file in Directory.EnumerateFiles(flatDir, searchPattern, SearchOption.AllDirectories))
             {
                 var relative = Path.GetRelativePath(workspace.RootPath, file);
-                if (!hashes.ContainsKey(relative))
-                {
-                    hashes[relative] = await ComputeHashAsync(file, ct);
-                }
+                hashes[relative] = await ComputeHashAsync(file, ct);
             }
         }
 

@@ -45,7 +45,7 @@
                     @if (isExpanded)
                     {
                         var groups = GroupPointsByPhase(tx.Points);
-                        var selectedPt = GetSelectedPoint(tx.MessageId);
+                        var selectedPt = GetSelectedPoint(tx);
 
                         <div class="trace-flow-container">
                             <div class="trace-flow-toolbar" style="display: flex; justify-content: flex-end; padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border); background: var(--vscode-editor-background);">

@@ -33,6 +33,7 @@ builder.Services.AddTransient<CreateWorkspaceUseCase>();
 builder.Services.AddTransient<DeployToEmulatorUseCase>();
 builder.Services.AddTransient<GeneratePolicyUseCase>();
 builder.Services.AddTransient<RenamePolicyUseCase>();
+builder.Services.AddTransient<WaitForEmulatorUseCase>();
 
 /// <summary>
 /// Registers UI and linting services for dependency injection.

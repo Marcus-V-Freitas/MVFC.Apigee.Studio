@@ -1,4 +1,4 @@
-﻿namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
+namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
 
 public partial class DeployPreviewDialog : ComponentBase
 {
@@ -21,5 +21,7 @@ public partial class DeployPreviewDialog : ComponentBase
 
     private bool IsApigeeLintMissing => DeepLint?.Any(r => r.Messages.Any(m =>
         m.Message.Contains("apigeelint", StringComparison.OrdinalIgnoreCase) &&
-        (m.Message.Contains("installed", StringComparison.OrdinalIgnoreCase) || m.Message.Contains("reconhecido", StringComparison.OrdinalIgnoreCase)))) ?? false;
+        (m.Message.Contains("installed", StringComparison.OrdinalIgnoreCase) ||
+         m.Message.Contains("instalado", StringComparison.OrdinalIgnoreCase) ||
+         m.Message.Contains("reconhecido", StringComparison.OrdinalIgnoreCase)))) ?? false;
 }

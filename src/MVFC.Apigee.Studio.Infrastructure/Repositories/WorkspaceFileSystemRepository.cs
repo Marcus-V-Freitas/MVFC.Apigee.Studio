@@ -11,6 +11,11 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
 
     private static readonly string[] ExcludedFolders = ["bin", "obj", ".git", ".vscode", ".idea", "node_modules", ".antigravity"];
 
+    /// <summary>
+    /// Folders hidden from the file tree: thousands of entries nobody edits here, which only slow it down.
+    /// </summary>
+    private static readonly string[] HiddenTreeFolders = [".git", "node_modules"];
+
     private static readonly XmlWriterSettings XmlSettings = new()
     {
         Indent = true,
@@ -22,10 +27,50 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     private readonly IConfiguration _config = config;
 
     /// <summary>
-    /// Gets the root directory for all workspaces.
+    /// Gets the root directory for all workspaces, normalized because item paths are compared as text.
     /// </summary>
-    private string WorkspacesRoot =>
-        _config["WorkspacesRoot"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "apigee-workspaces");
+    private string WorkspacesRoot
+    {
+        get
+        {
+            var configured = _config["WorkspacesRoot"];
+            return string.IsNullOrWhiteSpace(configured)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "apigee-workspaces")
+                : Path.TrimEndingDirectorySeparator(Path.GetFullPath(configured.Trim()));
+        }
+    }
+
+    private string CustomWorkspacesFile =>
+        Path.Combine(WorkspacesRoot, ".workspaces.json");
+
+    private Dictionary<string, string> LoadCustomWorkspaces()
+    {
+        if (!File.Exists(CustomWorkspacesFile))
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var json = File.ReadAllText(CustomWorkspacesFile);
+            var data = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+            return data is null
+                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(data, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
+    private static readonly JsonSerializerOptions CaseInsensitiveJsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private void SaveCustomWorkspaces(Dictionary<string, string> customWorkspaces)
+    {
+        Directory.CreateDirectory(WorkspacesRoot);
+        File.WriteAllText(CustomWorkspacesFile, JsonSerializer.Serialize(customWorkspaces, IndentedJsonOptions));
+    }
 
     /// <summary>
     /// Gets the root path of the specified Apigee workspace.
@@ -38,18 +83,32 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     /// <inheritdoc/>
     public IReadOnlyList<ApigeeWorkspace> ListAll()
     {
-        if (!Directory.Exists(WorkspacesRoot))
-            return [];
+        var workspaces = new Dictionary<string, ApigeeWorkspace>(StringComparer.OrdinalIgnoreCase);
 
-        return [.. Directory
-            .GetDirectories(WorkspacesRoot)
-            .Select(Path.GetFileName)
-            .Where(name => !string.IsNullOrEmpty(name) &&
-                           !name.StartsWith('.') &&
-                           !name.Equals("bin", StringComparison.OrdinalIgnoreCase) &&
-                           !name.Equals("obj", StringComparison.OrdinalIgnoreCase))
-            .Select(name => new ApigeeWorkspace(name!, Path.Combine(WorkspacesRoot, name!)))
-            .OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase),];
+        if (Directory.Exists(WorkspacesRoot))
+        {
+            foreach (var dir in Directory.GetDirectories(WorkspacesRoot))
+            {
+                var name = Path.GetFileName(dir);
+                if (!string.IsNullOrEmpty(name) &&
+                    !name.StartsWith('.') &&
+                    !name.Equals("bin", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Equals("obj", StringComparison.OrdinalIgnoreCase))
+                {
+                    workspaces[name] = new ApigeeWorkspace(name, Path.Combine(WorkspacesRoot, name));
+                }
+            }
+        }
+
+        foreach (var (name, path) in LoadCustomWorkspaces())
+        {
+            if (!workspaces.ContainsKey(name) && Directory.Exists(path))
+            {
+                workspaces[name] = new ApigeeWorkspace(name, Path.GetFullPath(path));
+            }
+        }
+
+        return [.. workspaces.Values.OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <inheritdoc/>
@@ -97,9 +156,38 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     /// <inheritdoc/>
     public ApigeeWorkspace Create(string name, string? customPath, IReadOnlyList<string>? initialProxies = null)
     {
-        var fullPath = !string.IsNullOrWhiteSpace(customPath)
-            ? customPath.Trim()
-            : Path.Combine(WorkspacesRoot, name);
+        name = name.Trim();
+        FileNameGuard.EnsureValid(name, nameof(name));
+
+        var proxyNames = (initialProxies ?? [])
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .ToList();
+        foreach (var proxyName in proxyNames)
+            FileNameGuard.EnsureValid(proxyName, nameof(initialProxies));
+
+        string fullPath;
+        if (!string.IsNullOrWhiteSpace(customPath))
+        {
+            var trimmedCustomPath = customPath.Trim();
+            fullPath = Path.IsPathRooted(trimmedCustomPath)
+                ? Path.GetFullPath(trimmedCustomPath)
+                : Path.GetFullPath(Path.Combine(WorkspacesRoot, trimmedCustomPath));
+        }
+        else
+        {
+            fullPath = Path.GetFullPath(Path.Combine(WorkspacesRoot, name));
+        }
+
+        fullPath = Path.TrimEndingDirectorySeparator(fullPath);
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(WorkspacesRoot));
+        var isDirectChildOfRoot = string.Equals(Path.GetDirectoryName(fullPath), normalizedRoot, StringComparison.OrdinalIgnoreCase);
+
+        // Folders directly under the root are always listed by their folder name.
+        if (isDirectChildOfRoot)
+            name = Path.GetFileName(fullPath);
+        else
+            EnsureNameIsAvailable(name, fullPath);
 
         // Create the root folders
         Directory.CreateDirectory(Path.Combine(fullPath, "apiproxies"));
@@ -110,15 +198,30 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         // Ensure 'local' environment exists on creation
         EnsureLocalEnvironmentSync(fullPath);
 
-        if (initialProxies is { Count: > 0 })
+        foreach (var proxyName in proxyNames)
+            ScaffoldApiProxy(fullPath, proxyName);
+
+        if (!isDirectChildOfRoot)
         {
-            foreach (var p in initialProxies.Where(p => !string.IsNullOrWhiteSpace(p)))
-            {
-                ScaffoldApiProxy(fullPath, p.Trim());
-            }
+            var customWorkspaces = LoadCustomWorkspaces();
+            customWorkspaces[name] = fullPath;
+            SaveCustomWorkspaces(customWorkspaces);
         }
 
         return new ApigeeWorkspace(name, fullPath);
+    }
+
+    /// <summary>
+    /// Prevents a workspace from hiding, or being hidden by, another one registered under the same name.
+    /// </summary>
+    private void EnsureNameIsAvailable(string name, string fullPath)
+    {
+        var existing = ListAll().FirstOrDefault(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null &&
+            !string.Equals(Path.TrimEndingDirectorySeparator(existing.RootPath), fullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Já existe um workspace chamado '{name}' em '{existing.RootPath}'.");
+        }
     }
 
     /// <inheritdoc/>
@@ -126,12 +229,18 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     {
         if (Directory.Exists(workspace.RootPath))
             Directory.Delete(workspace.RootPath, recursive: true);
+
+        var customWorkspaces = LoadCustomWorkspaces();
+        if (customWorkspaces.Remove(workspace.Name))
+        {
+            SaveCustomWorkspaces(customWorkspaces);
+        }
     }
 
     /// <inheritdoc/>
     public ApigeeWorkspace RegisterExisting(string existingPath)
     {
-        var fullPath = existingPath.Trim();
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(existingPath.Trim()));
 
         if (!Directory.Exists(fullPath))
             throw new DirectoryNotFoundException($"Diretório não encontrado: {fullPath}");
@@ -140,7 +249,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         var linkPath = Path.Combine(WorkspacesRoot, name);
 
         // If already inside WorkspacesRoot, just return it
-        if (string.Equals(Path.GetDirectoryName(fullPath), WorkspacesRoot, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(Path.GetDirectoryName(fullPath), Path.TrimEndingDirectorySeparator(Path.GetFullPath(WorkspacesRoot)), StringComparison.OrdinalIgnoreCase))
             return new ApigeeWorkspace(name, fullPath);
 
         // If a junction/dir with the same name already exists, use a unique name
@@ -216,9 +325,17 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         if (!File.Exists(mapsPath))
             File.WriteAllText(mapsPath, SkeletonTemplateService.GetKvmJson(), Encoding.UTF8);
 
-        File.WriteAllText(Path.Combine(envPath, "caches.json"), SkeletonTemplateService.GetCachesJson(), Encoding.UTF8);
-        File.WriteAllText(Path.Combine(envPath, "targetservers.json"), SkeletonTemplateService.GetTargetServersJson(), Encoding.UTF8);
-        File.WriteAllText(Path.Combine(envPath, "flowhooks.json"), SkeletonTemplateService.GetFlowhooksJson(), Encoding.UTF8);
+        var cachesPath = Path.Combine(envPath, "caches.json");
+        if (!File.Exists(cachesPath))
+            File.WriteAllText(cachesPath, SkeletonTemplateService.GetCachesJson(), Encoding.UTF8);
+
+        var targetsPath = Path.Combine(envPath, "targetservers.json");
+        if (!File.Exists(targetsPath))
+            File.WriteAllText(targetsPath, SkeletonTemplateService.GetTargetServersJson(), Encoding.UTF8);
+
+        var flowhooksPath = Path.Combine(envPath, "flowhooks.json");
+        if (!File.Exists(flowhooksPath))
+            File.WriteAllText(flowhooksPath, SkeletonTemplateService.GetFlowhooksJson(), Encoding.UTF8);
     }
 
     /// <summary>
@@ -299,7 +416,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     public async Task<string> BuildWorkspaceZipAsync(ApigeeWorkspace workspace, CancellationToken ct = default)
     {
         var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-        var zipPath = Path.Combine(Path.GetTempPath(), $"{workspace.Name}_full_{timestamp}.zip");
+        var zipPath = Path.Combine(Path.GetTempPath(), $"{workspace.Name}_full_{timestamp}_{Guid.NewGuid():N}.zip");
 
         try
         {
@@ -307,7 +424,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
             using (var archive = new ZipArchive(fs, ZipArchiveMode.Create))
             {
                 // List of folders to include in the bundle
-                var foldersToProcess = new[] { "apiproxies", "sharedflows", "environments", "test", "apiproxy" };
+                var foldersToProcess = new[] { "apiproxies", "sharedflows", "environments", "test", "apiproxy", "sharedflowbundle" };
 
                 foreach (var folderName in foldersToProcess)
                 {
@@ -316,9 +433,12 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
                         continue;
 
                     // Map folders to their expected location in the Apigee bundle
-                    var baseInZip = folderName.Equals("apiproxy", StringComparison.OrdinalIgnoreCase)
-                        ? $"src/main/apigee/apiproxies/{workspace.Name}/apiproxy"
-                        : $"src/main/apigee/{folderName}";
+                    var baseInZip = folderName switch
+                    {
+                        "apiproxy" => $"src/main/apigee/apiproxies/{workspace.Name}/apiproxy",
+                        "sharedflowbundle" => $"src/main/apigee/sharedflows/{workspace.Name}/sharedflowbundle",
+                        _ => $"src/main/apigee/{folderName}",
+                    };
 
                     AddDirectoryToArchive(archive, sourcePath, baseInZip);
                 }
@@ -345,10 +465,11 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     {
         foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
-            if (IsExcluded(file))
+            // Only the path inside the bundle matters: the workspace itself may live under a folder such as "bin".
+            var relativePath = Path.GetRelativePath(sourceDir, file);
+            if (IsExcluded(relativePath))
                 continue;
 
-            var relativePath = Path.GetRelativePath(sourceDir, file);
             var entryName = Path.Combine(entryPathInZip, relativePath).Replace('\\', '/');
 
             archive.CreateEntryFromFile(file, entryName, CompressionLevel.Optimal);
@@ -360,7 +481,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
     /// <summary>
     /// Checks if a path should be excluded based on the predefined excluded folders list.
     /// </summary>
-    /// <param name="path">The file or directory path.</param>
+    /// <param name="path">The file or directory path, relative to the bundle folder.</param>
     /// <returns>True if it should be excluded; otherwise, false.</returns>
     private static bool IsExcluded(string path)
     {
@@ -379,7 +500,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         var developersPath = Path.Combine(testDir, "developers.json");
         var appsPath = Path.Combine(testDir, "developerapps.json");
 
-        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var options = CaseInsensitiveJsonOptions;
 
         var products = await SafeLoadAsync<List<ApiProduct>>(productsPath, options, ct);
         var developers = await SafeLoadAsync<List<Developer>>(developersPath, options, ct);
@@ -420,6 +541,11 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         var testDir = Path.Combine(workspace.RootPath, "test");
         Directory.CreateDirectory(testDir);
 
+        // Malformed files are loaded as empty lists; overwriting them would silently destroy the user's data.
+        await EnsureJsonIsReadableAsync<List<ApiProduct>>(Path.Combine(testDir, "products.json"), ct);
+        await EnsureJsonIsReadableAsync<List<Developer>>(Path.Combine(testDir, "developers.json"), ct);
+        await EnsureJsonIsReadableAsync<List<DeveloperApp>>(Path.Combine(testDir, "developerapps.json"), ct);
+
         var options = new JsonSerializerOptions
         {
             WriteIndented = true,
@@ -429,6 +555,23 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         await File.WriteAllTextAsync(Path.Combine(testDir, "products.json"), JsonSerializer.Serialize(resources.Products, options), ct);
         await File.WriteAllTextAsync(Path.Combine(testDir, "developers.json"), JsonSerializer.Serialize(resources.Developers, options), ct);
         await File.WriteAllTextAsync(Path.Combine(testDir, "developerapps.json"), JsonSerializer.Serialize(resources.Apps, options), ct);
+    }
+
+    private static async Task EnsureJsonIsReadableAsync<T>(string path, CancellationToken ct)
+    {
+        if (!File.Exists(path)) return;
+
+        var content = await File.ReadAllTextAsync(path, ct);
+        if (string.IsNullOrWhiteSpace(content)) return;
+
+        try
+        {
+            JsonSerializer.Deserialize<T>(content, CaseInsensitiveJsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"O arquivo '{Path.GetFileName(path)}' contém JSON inválido. Corrija-o antes de salvar os recursos de teste.", ex);
+        }
     }
 
     /// <inheritdoc/>
@@ -474,10 +617,8 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
 
     private static string GetTempZipPath(string workspaceName)
     {
-        var path = Path.Combine(Path.GetTempPath(),
-            $"{workspaceName}_testdata_{DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)}.zip");
-        if (File.Exists(path)) File.Delete(path);
-        return path;
+        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+        return Path.Combine(Path.GetTempPath(), $"{workspaceName}_testdata_{timestamp}_{Guid.NewGuid():N}.zip");
     }
 
     private static JsonSerializerOptions CreateJsonOptions() => new()
@@ -513,7 +654,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
                     new XAttribute("name", "default"),
                     new XElement("TargetEndpoint", "default"))));
 
-        SaveXml(proxyEndpoint, Path.Combine(baseDir, "apiproxy", "proxies", "default.xml"));
+        SaveXmlIfMissing(proxyEndpoint, Path.Combine(baseDir, "apiproxy", "proxies", "default.xml"));
 
         var targetEndpoint = new XDocument(
             new XDeclaration("1.0", "UTF-8", "yes"),
@@ -523,11 +664,14 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
                 new XElement("HTTPTargetConnection",
                     new XElement("URL", _config["ApigeeTemplates:DefaultTargetUrl"] ?? "https://httpbin.org/anything"))));
 
-        SaveXml(targetEndpoint, Path.Combine(baseDir, "apiproxy", "targets", "default.xml"));
+        SaveXmlIfMissing(targetEndpoint, Path.Combine(baseDir, "apiproxy", "targets", "default.xml"));
     }
 
-    private static void SaveXml(XDocument doc, string path)
+    private static void SaveXmlIfMissing(XDocument doc, string path)
     {
+        if (File.Exists(path))
+            return;
+
         using var writer = XmlWriter.Create(path, XmlSettings);
         doc.Save(writer);
     }
@@ -550,6 +694,7 @@ public sealed class WorkspaceFileSystemRepository(IConfiguration config, ILogger
         };
 
         var children = Directory.GetFileSystemEntries(path)
+            .Where(p => !HiddenTreeFolders.Contains(Path.GetFileName(p), StringComparer.OrdinalIgnoreCase) || File.Exists(p))
             .OrderBy(p => File.Exists(p) ? 1 : 0).ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(c => BuildItem(c, rootPath)).ToList();
 

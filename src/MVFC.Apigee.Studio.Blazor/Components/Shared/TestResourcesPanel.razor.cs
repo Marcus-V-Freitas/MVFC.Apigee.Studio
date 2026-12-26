@@ -12,6 +12,13 @@ public partial class TestResourcesPanel
     [Parameter] public ApigeeWorkspace? Workspace { get; set; }
 
     /// <summary>
+    /// Changes whenever workspace files change; the resources are reloaded only then.
+    /// </summary>
+    [Parameter] public int ContentVersion { get; set; }
+
+    private (ApigeeWorkspace? Workspace, int Version)? _loaded;
+
+    /// <summary>
     /// Event callback triggered when resources are modified and saved.
     /// </summary>
     [Parameter] public EventCallback OnResourcesChanged { get; set; }
@@ -48,8 +55,9 @@ public partial class TestResourcesPanel
     /// <inheritdoc/>
     protected override async Task OnParametersSetAsync()
     {
-        if (Workspace != null)
+        if (Workspace != null && _loaded != (Workspace, ContentVersion))
         {
+            _loaded = (Workspace, ContentVersion);
             await LoadResources();
         }
     }
@@ -57,7 +65,14 @@ public partial class TestResourcesPanel
     /// <inheritdoc/>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        await JSRuntime.InvokeVoidAsync("initLucide");
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("initLucide");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+            // Ignore JS interop failures when circuit is disconnected or cancelled.
+        }
     }
 
     /// <summary>
@@ -84,28 +99,36 @@ public partial class TestResourcesPanel
     /// <summary>
     /// Saves the current state of test resources to the workspace and notifies other components.
     /// </summary>
-    private async Task SaveResources()
+    /// <returns>True if the resources were saved; otherwise, false (the user is notified and local changes are undone).</returns>
+    private async Task<bool> SaveResources()
     {
         if (Workspace == null)
         {
-            return;
+            return false;
         }
 
-        await WorkspaceRepository.SaveTestResourcesAsync(Workspace, Resources);
+        try
+        {
+            await WorkspaceRepository.SaveTestResourcesAsync(Workspace, Resources);
 
-        // Sync open editor tabs
-        var options = new JsonSerializerOptions { WriteIndented = true };
-        var testDir = Path.Combine(Workspace.RootPath, "test");
-
-        EditorService.SyncTabContent(Path.Combine(testDir, "products.json"),
-            JsonSerializer.Serialize(Resources.Products, options));
-        EditorService.SyncTabContent(Path.Combine(testDir, "developers.json"),
-            JsonSerializer.Serialize(Resources.Developers, options));
-        EditorService.SyncTabContent(Path.Combine(testDir, "developerapps.json"),
-            JsonSerializer.Serialize(Resources.Apps, options));
+            // Sync open editor tabs with exactly what was written to disk
+            var testDir = Path.Combine(Workspace.RootPath, "test");
+            foreach (var fileName in new[] { "products.json", "developers.json", "developerapps.json" })
+            {
+                var path = Path.Combine(testDir, fileName);
+                EditorService.SyncTabContent(path, await WorkspaceRepository.ReadFileAsync(path));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ToastService.ShowError($"Erro ao salvar recursos de teste: {ex.Message}");
+            await LoadResources();
+            return false;
+        }
 
         await OnResourcesChanged.InvokeAsync();
         StateHasChanged();
+        return true;
     }
 
     /// <summary>
@@ -163,7 +186,14 @@ public partial class TestResourcesPanel
         }
 
         var displayName = string.IsNullOrWhiteSpace(ProductDisplayName) ? ProductName : ProductDisplayName;
-        var newProduct = new ApiProduct(ProductName, displayName, "Test Product", "auto", ["local"], [.. SelectedProxies]);
+        if (!string.Equals(ProductName, EditingProduct?.Name, StringComparison.Ordinal) &&
+            Resources.Products.Any(p => string.Equals(p.Name, ProductName, StringComparison.Ordinal)))
+        {
+            ToastService.ShowError($"Já existe um produto chamado '{ProductName}'.");
+            return;
+        }
+
+        var newProduct = BuildProduct(displayName);
 
         if (EditingProduct != null)
         {
@@ -177,7 +207,7 @@ public partial class TestResourcesPanel
             Resources = Resources with { Products = [.. Resources.Products, newProduct] };
         }
 
-        await SaveResources();
+        if (!await SaveResources()) return;
         ShowProductModal = false;
         ToastService.ShowSuccess($"Produto '{ProductName}' salvo com sucesso.");
     }
@@ -192,7 +222,7 @@ public partial class TestResourcesPanel
         {
             Products = [.. Resources.Products.Where(p => p != prod)],
         };
-        await SaveResources();
+        if (!await SaveResources()) return;
         ToastService.ShowInfo($"Produto '{prod.Name}' removido.");
     }
 
@@ -231,13 +261,20 @@ public partial class TestResourcesPanel
             return;
         }
 
-        var newDev = new Developer(DeveloperEmail, DeveloperFirstName, DeveloperLastName, DeveloperEmail);
+        if (!string.Equals(DeveloperEmail, EditingDeveloper?.Email, StringComparison.OrdinalIgnoreCase) &&
+            Resources.Developers.Any(d => string.Equals(d.Email, DeveloperEmail, StringComparison.OrdinalIgnoreCase)))
+        {
+            ToastService.ShowError($"Já existe um desenvolvedor com o e-mail '{DeveloperEmail}'.");
+            return;
+        }
+
+        var newDev = BuildDeveloper();
 
         if (EditingDeveloper != null)
         {
             Resources = Resources with
             {
-                Developers = [.. Resources.Developers.Select(d => d == EditingDeveloper ? newDev : d)],
+                Developers = [.. Resources.Developers.Select(d => string.Equals(d.Email, EditingDeveloper.Email, StringComparison.Ordinal) ? newDev : d)],
             };
         }
         else
@@ -245,7 +282,7 @@ public partial class TestResourcesPanel
             Resources = Resources with { Developers = [.. Resources.Developers, newDev] };
         }
 
-        await SaveResources();
+        if (!await SaveResources()) return;
         ShowDeveloperModal = false;
         ToastService.ShowSuccess($"Desenvolvedor '{DeveloperEmail}' salvo.");
     }
@@ -260,7 +297,7 @@ public partial class TestResourcesPanel
         {
             Developers = [.. Resources.Developers.Where(d => d != dev)],
         };
-        await SaveResources();
+        if (!await SaveResources()) return;
         ToastService.ShowInfo($"Desenvolvedor '{dev.Email}' removido.");
     }
 
@@ -273,7 +310,14 @@ public partial class TestResourcesPanel
         if (ShowDevDropdown)
         {
             await Task.Yield();
-            await JSRuntime.InvokeVoidAsync("initLucide");
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("initLucide");
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+            {
+                // Ignore JS interop failures when circuit is disconnected or cancelled.
+            }
         }
     }
 
@@ -310,11 +354,51 @@ public partial class TestResourcesPanel
     {
         EditingApp = app;
         AppName = app.Name;
-        AppDeveloperEmail = app.DeveloperId;
+        AppDeveloperEmail = AppOwnerEmail(app);
         SelectedProducts = [.. app.ApiProducts];
         ShowDevDropdown = false;
         ShowAppModal = true;
     }
+
+    // The builders below start from the record being edited to keep the fields the forms do not show
+    // (quota, environments, attributes, credentials, callback URL...).
+
+    private ApiProduct BuildProduct(string displayName)
+    {
+        var original = EditingProduct ?? new ApiProduct(ProductName, displayName, "Test Product", "auto", ["local"], []);
+        return original with { Name = ProductName, DisplayName = displayName, Proxies = [.. SelectedProxies] };
+    }
+
+    private Developer BuildDeveloper()
+    {
+        var original = EditingDeveloper ?? new Developer(DeveloperEmail, "", "", DeveloperEmail);
+        var emailChanged = !string.Equals(DeveloperEmail, original.Email, StringComparison.Ordinal);
+        return original with
+        {
+            Email = DeveloperEmail,
+            FirstName = DeveloperFirstName,
+            LastName = DeveloperLastName,
+            UserName = emailChanged ? DeveloperEmail : original.UserName,
+        };
+    }
+
+    private DeveloperApp BuildApp()
+    {
+        var original = EditingApp ?? new DeveloperApp(AppName, AppName, AppDeveloperEmail, AppDeveloperEmail, []);
+        var nameChanged = !string.Equals(AppName, original.Name, StringComparison.Ordinal);
+        var ownerChanged = !string.Equals(AppDeveloperEmail, AppOwnerEmail(original), StringComparison.Ordinal);
+        return original with
+        {
+            Name = AppName,
+            DisplayName = nameChanged ? AppName : original.DisplayName,
+            DeveloperId = ownerChanged ? AppDeveloperEmail : original.DeveloperId,
+            DeveloperEmail = AppDeveloperEmail,
+            ApiProducts = [.. SelectedProducts],
+        };
+    }
+
+    private static string AppOwnerEmail(DeveloperApp app) =>
+        string.IsNullOrWhiteSpace(app.DeveloperEmail) ? app.DeveloperId : app.DeveloperEmail;
 
     /// <summary>
     /// Toggles the selection state of an API Product for the current app being edited.
@@ -339,7 +423,14 @@ public partial class TestResourcesPanel
             return;
         }
 
-        var newApp = new DeveloperApp(AppName, AppName, AppDeveloperEmail, AppDeveloperEmail, [.. SelectedProducts]);
+        if (!string.Equals(AppName, EditingApp?.Name, StringComparison.Ordinal) &&
+            Resources.Apps.Any(a => string.Equals(a.Name, AppName, StringComparison.Ordinal)))
+        {
+            ToastService.ShowError($"Já existe um app chamado '{AppName}'.");
+            return;
+        }
+
+        var newApp = BuildApp();
 
         if (EditingApp != null)
         {
@@ -353,7 +444,7 @@ public partial class TestResourcesPanel
             Resources = Resources with { Apps = [.. Resources.Apps, newApp] };
         }
 
-        await SaveResources();
+        if (!await SaveResources()) return;
         ShowAppModal = false;
         ToastService.ShowSuccess($"App '{AppName}' salvo.");
     }
@@ -386,7 +477,7 @@ public partial class TestResourcesPanel
             }).ToList();
 
             Resources = Resources with { Apps = updatedApps };
-            await SaveResources();
+            if (!await SaveResources()) return;
             ToastService.ShowSuccess("Credenciais sincronizadas com o emulador!");
         }
         catch (Exception ex)
@@ -409,7 +500,7 @@ public partial class TestResourcesPanel
         {
             Apps = [.. Resources.Apps.Where(a => a != app)],
         };
-        await SaveResources();
+        if (!await SaveResources()) return;
         ToastService.ShowInfo($"App '{app.Name}' removido.");
     }
 }

@@ -95,8 +95,17 @@ public partial class NavMenu : ComponentBase, IDisposable
     /// Invokes JavaScript to initialize Lucide icons after the component is rendered.
     /// </summary>
     /// <param name="firstRender">Indicates if this is the first render.</param>
-    protected override async Task OnAfterRenderAsync(bool firstRender) =>
-        await JS.InvokeVoidAsync("initLucide");
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("initLucide");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+            // Ignore JS interop failures when circuit is disconnected or cancelled.
+        }
+    }
 
     /// <summary>
     /// Unsubscribes from events and suppresses finalization when the component is disposed.

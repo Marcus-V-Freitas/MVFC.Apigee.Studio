@@ -22,6 +22,8 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
                 var fullPath = Path.IsPathRooted(filterFilePath) ? filterFilePath : Path.Combine(workspace.RootPath, filterFilePath);
                 if (Directory.Exists(fullPath))
                     targetDirs.Add(fullPath);
+                else if (FindOwningBundle(fullPath) is { } bundleDir)
+                    targetDirs.Add(bundleDir);
             }
 
             if (targetDirs.Count == 0)
@@ -87,6 +89,22 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
     }
 
     /// <summary>
+    /// Walks up from a file to the 'apiproxy' or 'sharedflowbundle' folder that contains it.
+    /// </summary>
+    internal static string? FindOwningBundle(string filePath)
+    {
+        for (var dir = Path.GetDirectoryName(filePath); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+        {
+            var name = Path.GetFileName(dir);
+            if (name.Equals("apiproxy", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("sharedflowbundle", StringComparison.OrdinalIgnoreCase))
+                return dir;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Handles the process exit state and checks for common errors.
     /// </summary>
     private static ApigeeLintResult? HandleProcessExit(string output, string error, bool timedOut)
@@ -100,8 +118,11 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
             if (string.IsNullOrWhiteSpace(cleanError))
                 return null;
 
-            if (cleanError.Contains("apigeelint", StringComparison.OrdinalIgnoreCase) && (cleanError.Contains("not recognized", StringComparison.OrdinalIgnoreCase) || cleanError.Contains("not found", StringComparison.OrdinalIgnoreCase) || cleanError.Contains("não é reconhecido", StringComparison.OrdinalIgnoreCase)))
-                return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, "apigeelint is not installed. Please install it with 'npm install -g apigeelint'.", 2)]);
+            if (cleanError.Contains("apigeelint", StringComparison.OrdinalIgnoreCase) &&
+                (cleanError.Contains("not recognized", StringComparison.OrdinalIgnoreCase) ||
+                 cleanError.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
+                 cleanError.Contains("reconhecido como um comando", StringComparison.OrdinalIgnoreCase)))
+                return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, "apigeelint não está instalado. Instale usando 'npm install -g apigeelint'.", 2)]);
 
             return new ApigeeLintResult("CLI", [new ApigeeLintMessage(1, 1, $"apigeelint error: {cleanError}", 2)]);
         }
@@ -111,15 +132,23 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
     /// <summary>
     /// Filters the results based on the target file path.
     /// </summary>
-    private static IList<ApigeeLintResult> FilterResults(IList<ApigeeLintResult> results, string? filterFilePath)
+    internal static IList<ApigeeLintResult> FilterResults(IList<ApigeeLintResult> results, string? filterFilePath)
     {
         if (string.IsNullOrEmpty(filterFilePath))
             return results;
 
-        var fileName = Path.GetFileName(filterFilePath);
+        // Compare the path inside the bundle: "proxies/default.xml" and "targets/default.xml" share the same file name.
+        var target = PathInsideBundle(filterFilePath);
         return [.. results
-            .Where(r => r.FilePath.Replace("\\", "/", StringComparison.OrdinalIgnoreCase)
-                         .EndsWith(fileName, StringComparison.OrdinalIgnoreCase)),];
+            .Where(r => string.Equals(PathInsideBundle(r.FilePath), target, StringComparison.OrdinalIgnoreCase)),];
+    }
+
+    private static string PathInsideBundle(string path)
+    {
+        var bundle = FindOwningBundle(path);
+        return bundle is null
+            ? Path.GetFileName(path)
+            : Path.GetRelativePath(bundle, path).Replace('\\', '/');
     }
 
     /// <summary>
@@ -127,7 +156,7 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
     /// </summary>
     private static ProcessStartInfo CreateProcessStartInfo(string rootPath, string proxyDir)
     {
-        return new ProcessStartInfo
+        var startInfo = new ProcessStartInfo
         {
             FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "apigeelint",
             Arguments = OperatingSystem.IsWindows()
@@ -141,6 +170,13 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
             CreateNoWindow = true,
             WorkingDirectory = rootPath,
         };
+
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.Environment["PATH"] = ToolInstallerService.RefreshWindowsPath();
+        }
+
+        return startInfo;
     }
 
     /// <summary>
@@ -155,7 +191,7 @@ public sealed class ApigeeLintRunner : IApigeeLintRunner
 
         if (completedTask == timeoutTask)
         {
-            try { process.Kill(); } catch { /* Ignore errors during process termination */ }
+            try { process.Kill(entireProcessTree: true); } catch { /* Ignore errors during process termination */ }
             return (string.Empty, string.Empty, true);
         }
 

@@ -1,4 +1,4 @@
-﻿namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
+namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
 
 public partial class FlowNavigator : ComponentBase
 {
@@ -10,7 +10,14 @@ public partial class FlowNavigator : ComponentBase
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        await JS.InvokeVoidAsync("initLucide");
+        try
+        {
+            await JS.InvokeVoidAsync("initLucide");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+            // Ignore JS interop failures when circuit is disconnected or cancelled.
+        }
     }
 
     [Inject]

@@ -70,10 +70,15 @@ public sealed class ApigeeTraceClient(HttpClient http, ILogger<ApigeeTraceClient
             // Try format { "deployments": [...] } or direct array
             var deployments = ExtractDeploymentsArray(root);
 
-            foreach (var d in deployments.EnumerateArray())
+            if (deployments.ValueKind != JsonValueKind.Array)
+                return result;
+
+            foreach (var d in deployments.EnumerateArray().Where(d => d.ValueKind == JsonValueKind.Object))
             {
-                var api = d.TryGetProperty("apiProxy", out var a) ? a.GetString() : null;
-                var rev = d.TryGetProperty("revision",  out var r) ? r.GetString() : null;
+                var api = TraceJsonParser.TryGetString(d, "apiProxy");
+                var rev = d.TryGetProperty("revision", out var r) && r.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                    ? r.ToString()
+                    : null;
 
                 if (api is not null && rev is not null)
                     result.Add((api, rev));
@@ -101,7 +106,7 @@ public sealed class ApigeeTraceClient(HttpClient http, ILogger<ApigeeTraceClient
         if (root.ValueKind == JsonValueKind.Array)
             return root;
 
-        if (root.TryGetProperty("deployments", out var dep))
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("deployments", out var dep))
             return dep;
 
         return root;

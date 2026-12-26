@@ -19,7 +19,7 @@ public partial class QuickAddDrawer : ComponentBase
     /// <summary>
     /// Parameters for the selected policy template.
     /// </summary>
-    private Dictionary<string, string> _quickParams = [];
+    private Dictionary<string, string> _quickParams = [with(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
     /// The file name for quick file, proxy, shared flow, or environment creation.
@@ -140,15 +140,21 @@ public partial class QuickAddDrawer : ComponentBase
         _allTemplates = TemplateRepo.GetAll();
     }
 
+    private bool _wasOpen;
+
     /// <summary>
     /// Resets quick add state when the drawer is opened.
+    /// Renders of the parent while it stays open must not discard what the user already typed.
     /// </summary>
     protected override void OnParametersSet()
     {
-        if (IsOpen)
+        var justOpened = IsOpen && !_wasOpen;
+        _wasOpen = IsOpen;
+
+        if (justOpened)
         {
             _quickTemplate = null;
-            _quickParams = [];
+            _quickParams = [with(StringComparer.OrdinalIgnoreCase)];
             _quickFileName = string.Empty;
             _quickMessage = string.Empty;
             _quickXmlEditable = string.Empty;

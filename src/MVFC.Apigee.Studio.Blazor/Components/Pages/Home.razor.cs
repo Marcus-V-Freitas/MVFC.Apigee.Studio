@@ -168,9 +168,9 @@ public partial class Home : ComponentBase
         {
             var customPath = string.IsNullOrWhiteSpace(_newPath) ? null : _newPath;
             var initialProxies = _proxyEntries.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
-            var ws = CreateWorkspace.Execute(_newName, customPath, initialProxies);
+            CreateWorkspace.Execute(_newName, customPath, initialProxies);
 
-            _workspaces.Add(ws);
+            _workspaces = [.. WorkspaceRepo.ListAll()];
             CloseCreateForm();
         }
         catch (Exception ex)
@@ -200,8 +200,16 @@ public partial class Home : ComponentBase
         if (_pendingDelete is null)
             return;
 
-        WorkspaceRepo.Delete(_pendingDelete);
-        _workspaces.Remove(_pendingDelete);
+        try
+        {
+            WorkspaceRepo.Delete(_pendingDelete);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast.ShowError("Erro ao remover o workspace: " + ex.Message);
+        }
+
+        _workspaces = [.. WorkspaceRepo.ListAll()];
         _pendingDelete = null;
     }
 

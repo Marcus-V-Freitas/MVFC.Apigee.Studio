@@ -4,16 +4,47 @@
             <i class="fas fa-info-circle text-primary"></i>
             <h4 class="text-sm font-semibold mb-0">Como instalar o apigeelint</h4>
         </div>
-        @if (!_installing)
+        @if (!_checkingNpm && !_installing && !_installingNode)
         {
-            <button class="btn btn-xs btn-primary" @onclick="InstallNow">
-                <i class="fas fa-download me-1"></i> Instalar Agora
-            </button>
+            @if (_npmInstalled)
+            {
+                <button class="btn btn-xs btn-primary" @onclick="InstallNow">
+                    <i class="fas fa-download me-1"></i> Instalar Agora
+                </button>
+            }
+            else
+            {
+                <div class="flex items-center gap-2">
+                    <button class="btn btn-xs btn-primary" @onclick="InstallNode">
+                        <i class="fas fa-download me-1"></i> Instalar Node.js (npm)
+                    </button>
+                    <button class="btn btn-xs btn-ghost" @onclick="CheckNpmAsync" title="Verificar novamente se o npm está disponível">
+                        Reverificar
+                    </button>
+                </div>
+            }
         }
     </div>
     
     <div class="text-xs text-muted">
-        @if (_installing)
+        @if (_checkingNpm)
+        {
+            <div class="mb-2">Verificando se o Node.js/npm está instalado...</div>
+        }
+        else if (_installingNode)
+        {
+            <div class="install-progress mb-3">
+                <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                <span>Instalando Node.js (npm)... acompanhe abaixo:</span>
+                <div class="output-console mt-2">
+                    @foreach (var line in _outputLines.TakeLast(5))
+                    {
+                        <div>@line</div>
+                    }
+                </div>
+            </div>
+        }
+        else if (_installing)
         {
             <div class="install-progress mb-3">
                 <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
@@ -32,8 +63,61 @@
                 <i class="fas fa-check-circle me-1"></i> Instalação concluída! Reinicie o app para aplicar.
             </div>
         }
+        else if (_installFailed)
+        {
+            <div class="alert alert-danger py-1 px-2 mb-3">
+                <i class="fas fa-exclamation-triangle me-1"></i> Falha ao instalar o apigeelint. Verifique se o Node.js/npm está instalado.
+                @if (_outputLines.Count > 0)
+                {
+                    <div class="output-console mt-2">
+                        @foreach (var line in _outputLines.TakeLast(5))
+                        {
+                            <div>@line</div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        else if (!_npmInstalled)
+        {
+            <div class="alert alert-warning py-1 px-2 mb-3">
+                <i class="fas fa-exclamation-circle me-1"></i> <strong>Node.js / npm não encontrado.</strong> Instale o Node.js primeiro para poder instalar o <code>apigeelint</code>.
+                @if (_nodeInstallFailed && _outputLines.Count > 0)
+                {
+                    <div class="output-console mt-2">
+                        @foreach (var line in _outputLines.TakeLast(5))
+                        {
+                            <div>@line</div>
+                        }
+                    </div>
+                }
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-2">
+                <div>
+                    <span class="badge badge-outline-primary mb-1">Windows (winget)</span>
+                    <pre class="code-box">winget install OpenJS.NodeJS.LTS</pre>
+                </div>
+                <div>
+                    <span class="badge badge-outline-info mb-1">macOS / Linux</span>
+                    <pre class="code-box">brew install node  # ou sudo apt install -y nodejs npm</pre>
+                </div>
+            </div>
+            <p class="mb-2">
+                Ou baixe o instalador oficial em
+                <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer">nodejs.org</a>.
+                Após instalar o Node.js, reinicie o Apigee Studio e clique em <strong>Instalar Agora</strong>.
+            </p>
+        }
         else
         {
+            @if (_nodeInstallFinished)
+            {
+                <div class="alert alert-success py-1 px-2 mb-3">
+                    <i class="fas fa-check-circle me-1"></i> Node.js (npm) instalado! Agora você já pode clicar em <strong>Instalar Agora</strong> para instalar o <code>apigeelint</code>.
+                </div>
+            }
+
             <p class="mb-2">O <code>apigeelint</code> é uma ferramenta essencial para validar as melhores práticas do Apigee.</p>
             
             <div class="mb-3">

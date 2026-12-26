@@ -1,4 +1,4 @@
-﻿namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
+namespace MVFC.Apigee.Studio.Blazor.Components.Shared;
 
 /// <summary>
 /// Blazor component that displays toast notifications on the screen.
@@ -37,6 +37,18 @@ public partial class ToastContainer : ComponentBase, IDisposable
     /// </summary>
     /// <param name="msg">The toast message to display.</param>
     private async void HandleToast(ToastMessage msg)
+    {
+        try
+        {
+            await ShowToastAsync(msg);
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The circuit was closed while the toast was on screen. An unhandled exception in "async void" would end the process.
+        }
+    }
+
+    private async Task ShowToastAsync(ToastMessage msg)
     {
         var entry = new ToastEntry(msg.Id, msg.Message, msg.Level);
         _toasts.Add(entry);
@@ -85,8 +97,17 @@ public partial class ToastContainer : ComponentBase, IDisposable
     /// <summary>
     /// Invokes JavaScript to initialize Lucide icons.
     /// </summary>
-    private async ValueTask Lucide() =>
-        await JS.InvokeVoidAsync("initLucide");
+    private async ValueTask Lucide()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("initLucide");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException)
+        {
+            // Ignore JS interop failures when circuit is disconnected or cancelled.
+        }
+    }
 
     /// <summary>
     /// Unsubscribes from toast events and suppresses finalization when the component is disposed.

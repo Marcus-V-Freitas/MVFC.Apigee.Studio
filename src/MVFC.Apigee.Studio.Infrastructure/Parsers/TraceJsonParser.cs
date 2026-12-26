@@ -25,7 +25,9 @@ public static class TraceJsonParser
     {
         var result = new List<TraceTransaction>();
 
-        if (!root.TryGetProperty("Messages", out var messages))
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("Messages", out var messages) ||
+            messages.ValueKind != JsonValueKind.Array)
             return result;
 
         foreach (var msg in messages.EnumerateArray())
@@ -255,7 +257,8 @@ public static class TraceJsonParser
 
         var hasError = !string.IsNullOrEmpty(errorMessage) ||
                        string.Equals(data.Variables.GetValueOrDefault("result"), "false", StringComparison.OrdinalIgnoreCase) ||
-                       string.Equals(data.Variables.GetValueOrDefault("failed"), "true", StringComparison.OrdinalIgnoreCase);
+                       string.Equals(data.Variables.GetValueOrDefault("failed"), "true", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(data.Properties.GetValueOrDefault("failed"), "true", StringComparison.OrdinalIgnoreCase);
 
         return new TracePoint
         {
@@ -410,6 +413,7 @@ public static class TraceJsonParser
         "stepDefinition-enabled", "stepDefinition-name", "stepDefinition-type",
         "type", "From", "To", "Expression", "ExpressionResult",
         "flow.name", "flow.type", "flow.state", "current.flow.direction",
+        "proxy.flow.name", "target.flow.name", "shared.flow.name",
     };
 
     private static void ExtractProperties(JsonElement result, Dictionary<string, string> properties, Dictionary<string, string>? variables = null)

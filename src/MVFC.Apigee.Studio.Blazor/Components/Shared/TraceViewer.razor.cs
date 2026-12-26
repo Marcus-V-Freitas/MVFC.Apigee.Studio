@@ -29,14 +29,13 @@ public partial class TraceViewer : ComponentBase
     /// <summary>
     /// Set of expanded transaction message IDs.
     /// </summary>
-    private readonly HashSet<string> _expanded = [];
+    private readonly HashSet<string> _expanded = [with(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
-    /// Dictionary of selected trace points per transaction message ID.
+    /// Position of the selected trace point per transaction message ID.
+    /// Each poll parses new <see cref="TracePoint"/> instances, so keeping the instance would lose the selection.
     /// </summary>
-    private readonly Dictionary<string, TracePoint> _selectedPoints = [];
-
-    private static readonly JsonSerializerOptions _jsonOptions = new() { WriteIndented = true };
+    private readonly Dictionary<string, int> _selectedPoints = [with(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
     /// Returns a CSS class representing the HTTP response status code category.
@@ -90,7 +89,12 @@ public partial class TraceViewer : ComponentBase
     /// <param name="pt">The trace point to select.</param>
     private void SelectPoint(string messageId, TracePoint pt)
     {
-        _selectedPoints[messageId] = pt;
+        var points = Transactions.FirstOrDefault(t => string.Equals(t.MessageId, messageId, StringComparison.OrdinalIgnoreCase))?.Points ?? [];
+        for (var i = 0; i < points.Count; i++)
+        {
+            if (ReferenceEquals(points[i], pt))
+                _selectedPoints[messageId] = i;
+        }
     }
 
     /// <summary>
@@ -105,11 +109,11 @@ public partial class TraceViewer : ComponentBase
     /// <summary>
     /// Gets the selected trace point for a given transaction message ID, or null if none is selected.
     /// </summary>
-    /// <param name="messageId">The message ID of the transaction.</param>
+    /// <param name="tx">The transaction being displayed.</param>
     /// <returns>The selected <see cref="TracePoint"/> or null.</returns>
-    private TracePoint? GetSelectedPoint(string messageId)
+    private TracePoint? GetSelectedPoint(TraceTransaction tx)
     {
-        return _selectedPoints.TryGetValue(messageId, out var pt) ? pt : null;
+        return _selectedPoints.TryGetValue(tx.MessageId, out var index) && index < tx.Points.Count ? tx.Points[index] : null;
     }
 
     // ─── Grouping Logic ────────────────────────────────────────────────────
@@ -236,7 +240,7 @@ public partial class TraceViewer : ComponentBase
     {
         try
         {
-            var json = System.Text.Json.JsonSerializer.Serialize(tx, _jsonOptions);
+            var json = TraceExporter.ToJson(tx);
             var fileName = $"trace_{tx.MessageId}_{DateTime.Now:yyyyMMdd_HHmmss}.json";
             await JSRuntime.InvokeVoidAsync("downloadFile", fileName, json);
         }

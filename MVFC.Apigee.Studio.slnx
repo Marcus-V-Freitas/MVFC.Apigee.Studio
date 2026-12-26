@@ -3,4 +3,5 @@
   <Project Path="src/MVFC.Apigee.Studio.Blazor/MVFC.Apigee.Studio.Blazor.csproj" />
   <Project Path="src/MVFC.Apigee.Studio.Domain/MVFC.Apigee.Studio.Domain.csproj" />
   <Project Path="src/MVFC.Apigee.Studio.Infrastructure/MVFC.Apigee.Studio.Infrastructure.csproj" />
+  <Project Path="tests/MVFC.Apigee.Studio.Tests/MVFC.Apigee.Studio.Tests.csproj" />
 </Solution>

@@ -2,35 +2,50 @@
 
 [![Language](https://img.shields.io/badge/Language-English-blue.svg)](#) 
 [![Versão em Português](https://img.shields.io/badge/Vers%C3%A3o-Portugu%C3%AAs-green.svg)](README.pt-BR.md)
+[![License](https://img.shields.io/badge/License-Apache%202.0-lightgrey.svg)](LICENSE)
 
-**MVFC.Apigee.Studio** is a specialized Integrated Development Environment (IDE) architected for the high-fidelity orchestration of local Apigee environments. This document serves as a deep technical reference for the internal mechanics that power the Studio.
+**MVFC.Apigee.Studio** is a local Integrated Development Environment (IDE) for Apigee: edit proxies and shared flows, validate them, deploy to the Apigee Emulator and inspect the execution of each policy, all in the browser.
+
+---
+
+## ✨ Features
+
+*   **Workspaces**: create, register and browse Apigee workspaces. The file tree hides `.git` and `node_modules`.
+*   **Editor**: Monaco with tabs, unsaved-change indicator, `Ctrl+S`, XML formatting, policy snippets and flow variable autocomplete.
+*   **Policies**: generate from templates and rename with automatic update of the endpoints that reference them.
+*   **Validation**: structural checks plus [apigeelint](https://github.com/apigee/apigeelint) (optional) in the editor and before each deploy.
+*   **Deploy**: preview of the issues and of the files changed since the last deploy. Errors block the deploy.
+*   **Test resources**: API products, developers and apps, sent along with the bundle.
+*   **Emulator**: start, stop and restart the container, waiting until it is ready to accept deployments.
+*   **Policy Trace**: live capture, step-by-step inspection and export to JSON.
+*   **HTTP Client**: send requests to your proxies without leaving the Studio.
 
 ---
 
 ## 🏗 Architectural Pillars
 
-The Studio is built on a decoupled, service-oriented architecture designed to handle large-scale Apigee bundles with sub-millisecond responsiveness.
+The solution is split into `Domain`, `Application` (use cases), `Infrastructure` (file system, Docker, emulator API, linters) and `Blazor` (interactive server UI).
 
 ### 1. 📝 The Editor Pipeline (Monaco JS-Interop)
-The editor is not just a UI component; it's a managed state-machine built on the Monaco engine:
+The editor connects Blazor to the Monaco engine:
 
-*   **Multi-Model Isolation**: To prevent state leakage during tab switching, a unique `ITextModel` is maintained per file. This allows for global search/replace and document formatting without loss of navigation history.
-*   **Symbol Provider (Real-time AST)**: A custom `DocumentSymbolProvider` utilizes optimized Regex patterns to reconstruct an Abstract Syntax Tree (AST) of the XML in real-time. This powers the interactive Outline view, identifying endpoints, flows, and steps dynamically as the user types.
-*   **Persistent Theme Engine**: To survive Blazor's SPA "enhanced navigation," the Studio implements a JS-proxy that re-injects themed CSS rules (`apigee-dark`) and tokenization workers directly into the DOM heap upon every lifecycle re-attachment.
+*   **Tab State**: `EditorStateService` keeps the content and the unsaved state of each open file, so edits survive switching tabs and leaving the page.
+*   **Symbol Provider**: a custom `DocumentSymbolProvider` uses Regex patterns to list the endpoints, flows and steps of the XML being edited.
+*   **Theme**: the `apigee-dark` theme is reapplied whenever the editor is recreated or the file changes.
 
-### 2. 🔍 Trace Analytics Engine (Reconstruction Theory)
-The engine's primary task is to translate raw, high-cardinality data from the Emulator's Debug API into a stateful transaction lifecycle:
+### 2. 🔍 Trace Engine
+Translates the raw data of the emulator's trace API into a readable transaction:
 
-*   **Timestamp Normalization**: The emulator returns timestamps in a non-standard `dd-MM-yy HH:mm:ss:fff` format. The engine converts these into high-resolution epoch milliseconds to calculate discrete execution times per policy point.
-*   **ActionResult Mapping**: Raw point data is parsed into `StateChange` (phase transitions), `Condition` (expression yields), and `Execution` (policy enforcement).
-*   **Variable Persistence Tracking**: The engine tracks `VariableAssignment` and `header` modification events across the entire pipeline, diffing the request/response state between any two micros-steps.
+*   **Timestamp Normalization**: the emulator returns timestamps as `dd-MM-yy HH:mm:ss:fff`; they are converted to epoch milliseconds to calculate the time of each point.
+*   **Point Mapping**: raw points become `StateChange` (phase transitions), `FlowInfo` (flows), `Condition` (evaluated expressions) and `Execution` (policies).
+*   **Variables**: each step lists the variables it read, set and removed.
 
 ### 3. 🏗 Gateway Orchestration (Docker & I/O)
-The Studio acts as a privileged controller for the local Docker daemon:
+The Studio controls the emulator through the Docker CLI and its HTTP API:
 
-*   **Atomic Zip Buffering**: Deployments are handled via a memory-buffered zip compression engine. This ensures that the local gateway receives an atomic, validated bundle, preventing half-deployed states common in manual hot-syncs.
-*   **Process Orchestration**: The infrastructure layer wraps the Docker CLI using `ProcessStartInfo` with strict exit-code validation, allowing the Studio to manage container lifecycles (healthz, deployments, and trace sessions) without external dependencies.
-*   **Logical structure Mapping**: The `WorkspaceFileSystemRepository` virtualizes flat directories into valid Apigee Logical Structures, automatically identifying `apiproxy` and `sharedflowbundle` types based on internal folder heuristics.
+*   **Single Bundle**: each deploy sends the whole workspace in one temporary zip file, removed afterwards.
+*   **Container**: the infrastructure layer runs the Docker CLI with exit-code validation. After a start, it checks the emulator until it answers, the container ends or the time limit is reached.
+*   **Workspace Structure**: `WorkspaceFileSystemRepository` accepts both the `apiproxies/` and `sharedflows/` layout and a single `apiproxy` or `sharedflowbundle` at the root.
 
 ---
 
@@ -39,14 +54,10 @@ The Studio acts as a privileged controller for the local Docker daemon:
 ### Semantic IntelliSense Matrix
 | Capability | Implementation Detail |
 | :--- | :--- |
-| **XML Blueprints** | 20+ Parametric Scaffolds (Security, Mediation, Traffic) |
-| **Flow Variables** | Autocomplete for `request.*`, `response.*`, `proxy.*`, `system.*` |
-| **Outline Parser** | Real-time Regex-based `DocumentSymbolProvider` |
-| **D&D Provider** | `application/vnd.apigee.item` MIME-type interception |
-
-### High-Fidelity Design Tokens
-*   **HSL Tokenization**: All visual layers are driven by a curated HSL color system that ensures 4.5:1 contrast ratios even in complex glassmorphism overlays.
-*   **Ergonomics**: 44px minimum touch targets across the entire interface (WCAG 2.1 compliance for mobile-first professional usage).
+| **Policy Templates** | Parametric scaffolds (security, mediation, traffic) |
+| **Flow Variables** | Autocomplete for `request.*`, `response.*`, `proxy.*`, `target.*`, `client.*`, `system.*`, `message.*`, `fault.*` |
+| **Document Symbols** | Regex-based `DocumentSymbolProvider` |
+| **Drag & Drop** | From the file tree to the editor, through the `application/vnd.apigee.item` MIME type |
 
 ---
 
@@ -55,58 +66,86 @@ The Studio acts as a privileged controller for the local Docker daemon:
 ```mermaid
 flowchart TD
     subgraph "Application Context"
-        UC[Use Cases: Create/Deploy/Generate]
+        UI[Blazor UI]
+        UC[Use Cases: Create/Deploy/Generate/Rename]
         SS[EditorStateService]
     end
-    
+
     subgraph "Infrastructure Layer"
         HC[ApigeeEmulatorClient]
         FS[FileSystemRepo]
         DP[Docker CLI Proxy]
     end
-    
-    UC --> SS
+
+    UI --> SS
+    UI --> UC
+    UC --> FS
     UC -->|Orchestrates| HC
-    HC -->|Atomic Deploy| Docker((Docker Daemon))
-    HC -->|Stream Parse| Trace[Trace Reconstruction Engine]
-    DP -->|Lifecycle| Docker
+    HC -->|HTTP| Emu((Apigee Emulator))
+    HC -->|Parse| Trace[Trace Engine]
+    DP -->|Lifecycle| Emu
 ```
 
 ---
 
-## 🔄 Hot-Deployment Lifecycle
+## 🔄 Deployment Lifecycle
 
 ```mermaid
 sequenceDiagram
     participant Dev as User
     participant App as UseCase Layer
-    participant Zip as ZipBuffer Service
+    participant Zip as Workspace Repository
     participant Em as Emulator API
-    
-    Dev->>App: Trigger Hot-Deploy
-    App->>Zip: Buffer logical structures into Atomic Zip
-    Zip-->>App: Zip Steam (Buffered)
+
+    Dev->>App: Deploy Workspace
+    App-->>Dev: Lint results and changed files
+    Dev->>App: Confirm
+    App->>Zip: Build workspace zip
+    Zip-->>App: Temporary zip file
     App->>Em: POST /v1/emulator/deploy
-    Em-->>App: Deployment OK (HTTP 204)
+    Em-->>App: Deployment OK
+    App->>Em: POST /v1/emulator/setup/tests
+    Em-->>App: Test resources OK
     App-->>Dev: UI Update (SignalR Toast)
 ```
 
 ---
 
-## ⚡ Deployment & Setup
+## ⚡ Setup
 
 ### Prerequisites
-- .NET 10.0 SDK
+- .NET 11.0 SDK
 - Docker Desktop (active)
+- Optional: apigeelint, for the deep validation (`npm install -g apigeelint`)
 
-### Local Spin-up
+### Running Locally
 ```bash
-git clone https://github.com/Vinicius/MVFC.Apigee.Studio.git
-cd src/MVFC.Apigee.Studio.Blazor
+git clone https://github.com/Marcus-V-Freitas/MVFC.Apigee.Studio.git
+cd MVFC.Apigee.Studio/src/MVFC.Apigee.Studio.Blazor
 dotnet run
+```
+
+Then open http://localhost:5000.
+
+### Configuration
+Settings in `src/MVFC.Apigee.Studio.Blazor/appsettings.json`:
+
+| Key | Purpose |
+| :--- | :--- |
+| `WorkspacesRoot` | Folder that holds the workspaces. **Change it to a folder on your machine.** When empty, uses `apigee-workspaces` in the user folder |
+| `ApigeeEmulator:BaseUrl` | Emulator management address (default `http://localhost:8080`) |
+| `ApigeeEmulator:Port` | Local port published for the management API (default `8080`); must match `BaseUrl` |
+| `ApigeeEmulator:Image` | Docker image suggested on the Emulator page |
+| `ApigeeEmulator:StartupTimeoutSeconds` | How long to wait for the emulator after a start (default `120`) |
+| `ApigeeTemplates:DefaultTargetUrl` | Target URL of newly created proxies |
+
+### Tests
+From the repository root:
+```bash
+dotnet test --project tests/MVFC.Apigee.Studio.Tests
 ```
 
 ---
 
 ## 📄 License
-Apache License 2.0 - Developed with meticulous attention to developer ergonomics.
+Licensed under the [Apache License 2.0](LICENSE).

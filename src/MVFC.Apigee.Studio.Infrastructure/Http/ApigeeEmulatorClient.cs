@@ -113,23 +113,11 @@ public sealed class ApigeeEmulatorClient(
 
         try
         {
-            var psi = new ProcessStartInfo("docker", "images --format \"{{.Repository}}:{{.Tag}}\"")
-            {
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
+            var (_, output, _) = await ExecDockerAsync(["images", "--format", "{{.Repository}}:{{.Tag}}"], ct);
 
-            using var proc = Process.Start(psi);
-            if (proc is not null)
-            {
-                var output = await proc.StandardOutput.ReadToEndAsync(ct);
-                await proc.WaitForExitAsync(ct);
-
-                images.AddRange(output
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .Where(l => l.Contains("apigee", StringComparison.OrdinalIgnoreCase) && !images.Contains(l)));
-            }
+            images.AddRange(output
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(l => l.Contains("apigee", StringComparison.OrdinalIgnoreCase) && !images.Contains(l)));
         }
         catch (Exception ex)
         {
@@ -145,14 +133,20 @@ public sealed class ApigeeEmulatorClient(
     public async Task StartContainerAsync(string image, CancellationToken ct = default)
     {
         var port = _config["ApigeeEmulator:Port"] ?? "8080";
-        await RunDockerAsync($"run -d --rm -p {port}:8080 -p 8998:8998 --name {DefaultContainerName} {image}", ct);
+        await RunDockerAsync(["run", "-d", "--rm", "-p", $"{port}:8080", "-p", "8998:8998", "--name", DefaultContainerName, image.Trim()], ct);
     }
 
     /// <summary>
     /// Stops the emulator Docker container.
     /// </summary>
     public async Task StopContainerAsync(CancellationToken ct = default)
-        => await RunDockerAsync($"stop {DefaultContainerName}", ct);
+    {
+        await RunDockerAsync(["stop", DefaultContainerName], ct);
+
+        // "--rm" removes the container asynchronously; starting before that fails with a name conflict.
+        for (var attempt = 0; attempt < 20 && await GetRunningImageAsync(ct) is not null; attempt++)
+            await Task.Delay(250, ct);
+    }
 
     /// <summary>
     /// Starts a trace session for the specified proxy.
@@ -197,7 +191,7 @@ public sealed class ApigeeEmulatorClient(
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            throw new HttpRequestException($"GetTraceTransactions falhou ({response.StatusCode}): {body}");
+            throw new HttpRequestException($"GetTraceTransactions falhou ({response.StatusCode}): {body}", inner: null, response.StatusCode);
         }
 
         var root = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
@@ -238,21 +232,8 @@ public sealed class ApigeeEmulatorClient(
     {
         try
         {
-            var psi = new ProcessStartInfo("docker", $"inspect {DefaultContainerName} --format \"{{{{.Config.Image}}}}\"")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-            using var proc = Process.Start(psi);
-            if (proc is null) return null;
-
-            var output = await proc.StandardOutput.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-
-            return proc.ExitCode == 0 ? output.Trim() : null;
+            var (exitCode, output, _) = await ExecDockerAsync(["inspect", DefaultContainerName, "--format", "{{.Config.Image}}"], ct);
+            return exitCode == 0 ? output.Trim() : null;
         }
         catch
         {
@@ -263,7 +244,18 @@ public sealed class ApigeeEmulatorClient(
     /// <summary>
     /// Runs a Docker command. Throws <see cref="InvalidOperationException"/> on non-zero exit.
     /// </summary>
-    private static async Task RunDockerAsync(string args, CancellationToken ct)
+    private static async Task RunDockerAsync(string[] args, CancellationToken ct)
+    {
+        var (exitCode, _, error) = await ExecDockerAsync(args, ct);
+        if (exitCode != 0)
+            throw new InvalidOperationException($"docker {string.Join(' ', args)} falhou: {error}");
+    }
+
+    /// <summary>
+    /// Runs a Docker command draining both output streams while it executes.
+    /// Waiting for the exit first would hang as soon as a pipe fills up (e.g., the progress of an image pull).
+    /// </summary>
+    private static async Task<(int ExitCode, string Output, string Error)> ExecDockerAsync(string[] args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo("docker", args)
         {
@@ -276,13 +268,11 @@ public sealed class ApigeeEmulatorClient(
         using var proc = Process.Start(psi)
             ?? throw new InvalidOperationException("Não foi possível iniciar o processo docker.");
 
+        var outputTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var errorTask = proc.StandardError.ReadToEndAsync(ct);
         await proc.WaitForExitAsync(ct);
 
-        if (proc.ExitCode != 0)
-        {
-            var err = await proc.StandardError.ReadToEndAsync(ct);
-            throw new InvalidOperationException($"docker {args} falhou: {err}");
-        }
+        return (proc.ExitCode, await outputTask, await errorTask);
     }
 
     /// <inheritdoc/>
@@ -339,14 +329,15 @@ public sealed class ApigeeEmulatorClient(
         return await ReadJsonSafeAsync<System.Text.Json.Nodes.JsonArray>(response, ct);
     }
 
-    private static async Task<T?> ReadJsonSafeAsync<T>(HttpResponseMessage response, CancellationToken ct) where T : class
+    private static async Task<T?> ReadJsonSafeAsync<T>(HttpResponseMessage response, CancellationToken ct) where T : System.Text.Json.Nodes.JsonNode
     {
         if (!response.IsSuccessStatusCode) return null;
         var content = await response.Content.ReadAsStringAsync(ct);
         if (string.IsNullOrWhiteSpace(content)) return null;
         try
         {
-            return System.Text.Json.JsonSerializer.Deserialize<T>(content);
+            // An unexpected shape (e.g., an object instead of an array) is treated as "no data".
+            return System.Text.Json.Nodes.JsonNode.Parse(content) as T;
         }
         catch (System.Text.Json.JsonException)
         {
@@ -359,24 +350,7 @@ public sealed class ApigeeEmulatorClient(
     {
         try
         {
-            var psi = new ProcessStartInfo("docker", $"logs --tail 200 {DefaultContainerName}")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-            using var proc = Process.Start(psi);
-            if (proc is null) return "Erro ao iniciar processo do Docker.";
-
-            var outputTask = proc.StandardOutput.ReadToEndAsync(ct);
-            var errorTask = proc.StandardError.ReadToEndAsync(ct);
-
-            await proc.WaitForExitAsync(ct);
-
-            var output = await outputTask;
-            var error = await errorTask;
+            var (_, output, error) = await ExecDockerAsync(["logs", "--tail", "200", DefaultContainerName], ct);
 
             return string.IsNullOrEmpty(error) ? output : $"{output}\n--- ERROS ---\n{error}";
         }

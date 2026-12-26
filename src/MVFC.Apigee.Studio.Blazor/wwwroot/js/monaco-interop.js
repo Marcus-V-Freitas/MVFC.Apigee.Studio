@@ -8,6 +8,7 @@ window.monacoInterop = (function () {
     const _editors = {};
     const _observers = {};      // ResizeObservers por editor
     const _dirty = {};          // dirty-state por editor
+    const _changeTimers = {};   // debounce timers por editor
 
     // Providers são registrados globalmente no objeto monaco — só pode ser feito UMA vez.
     let _providersRegistered = false;
@@ -673,12 +674,20 @@ window.monacoInterop = (function () {
     }
 
     return {
-        create(elementId, initialContent, filePath) {
+        create(elementId, initialContent, filePath, dotNetRef) {
             try {
                 // Dispor editor anterior se existir
                 if (_editors[elementId]) {
                     _editors[elementId].dispose();
                     delete _editors[elementId];
+                }
+                if (_observers[elementId]) {
+                    _observers[elementId].disconnect();
+                    delete _observers[elementId];
+                }
+                if (_changeTimers[elementId]) {
+                    clearTimeout(_changeTimers[elementId]);
+                    delete _changeTimers[elementId];
                 }
                 delete _dirty[elementId];
 
@@ -765,14 +774,25 @@ window.monacoInterop = (function () {
                         editor.addCommand(
                             monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
                             function () {
-                                container.dispatchEvent(new CustomEvent('monaco-save', { bubbles: true }));
+                                if (dotNetRef) {
+                                    dotNetRef.invokeMethodAsync('HandleSaveRequested')
+                                        .catch(function () { /* ignore if disposed */ });
+                                }
                             }
                         );
 
-                        // ── Dirty state tracking ───────────────────────────────
+                        // ── Dirty state tracking + live validation callback ───
                         _dirty[elementId] = false;
                         editor.onDidChangeModelContent(function () {
                             _dirty[elementId] = true;
+
+                            if (dotNetRef) {
+                                if (_changeTimers[elementId]) clearTimeout(_changeTimers[elementId]);
+                                _changeTimers[elementId] = setTimeout(function () {
+                                    dotNetRef.invokeMethodAsync('HandleContentChanged', editor.getValue())
+                                        .catch(function () { /* ignore if disposed */ });
+                                }, 400);
+                            }
                         });
 
                         // ── Auto-close XML tags ───────────────────────────────
@@ -838,10 +858,11 @@ window.monacoInterop = (function () {
         getValue(elementId) {
             try {
                 const ed = _editors[elementId];
-                return ed ? ed.getValue() : '';
+                // null = editor indisponível; '' significaria "arquivo vazio" e apagaria o conteúdo ao salvar.
+                return ed ? ed.getValue() : null;
             } catch (e) {
                 console.error('[monacoInterop] getValue failed:', e);
-                return '';
+                return null;
             }
         },
 
@@ -880,6 +901,10 @@ window.monacoInterop = (function () {
                 if (_observers[elementId]) {
                     _observers[elementId].disconnect();
                     delete _observers[elementId];
+                }
+                if (_changeTimers[elementId]) {
+                    clearTimeout(_changeTimers[elementId]);
+                    delete _changeTimers[elementId];
                 }
                 delete _dirty[elementId];
             } catch (e) {

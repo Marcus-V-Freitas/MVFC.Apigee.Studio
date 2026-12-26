@@ -19,4 +19,11 @@ public interface IToolInstallerService
     /// <param name="onOutput">Optional callback for capturing installation output.</param>
     /// <returns>True if successful, false otherwise.</returns>
     Task<bool> InstallToolAsync(string toolName, Action<string>? onOutput = null);
+
+    /// <summary>
+    /// Attempts to install Node.js LTS (which includes npm) using the system package manager.
+    /// </summary>
+    /// <param name="onOutput">Optional callback for capturing installation output.</param>
+    /// <returns>True if successful, false otherwise.</returns>
+    Task<bool> InstallNodeAsync(Action<string>? onOutput = null);
 }

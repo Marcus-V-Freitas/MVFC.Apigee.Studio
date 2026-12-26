@@ -17,9 +17,10 @@ public sealed class RenamePolicyUseCase(IRenameRefactoringService refactoringSer
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(oldPolicyName);
-        ArgumentException.ThrowIfNullOrEmpty(newPolicyName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newPolicyName);
+        newPolicyName = newPolicyName.Trim();
 
-        if (oldPolicyName.Equals(newPolicyName, StringComparison.OrdinalIgnoreCase))
+        if (oldPolicyName.Equals(newPolicyName, StringComparison.Ordinal))
             return Array.Empty<string>();
 
         return await _refactoringService.RenamePolicyAsync(

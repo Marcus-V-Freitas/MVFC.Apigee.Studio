@@ -93,16 +93,19 @@
         <div class="response-body-section">
             <div class="response-headers-section">
                 <strong>Headers:</strong>
-                <pre class="response-headers-pre">
-                    @_responseState.HeadersString
-                </pre>
+                <pre class="response-headers-pre">@_responseState.HeadersString</pre>
             </div>
 
             <textarea
                 readonly
-                class="input response-textarea">
-                @_responseBody
-            </textarea>
+                class="input response-textarea"
+                value="@_responseBody"></textarea>
         </div>
+    </div>
+}
+else if (!_isLoading && !string.IsNullOrEmpty(_responseBody))
+{
+    <div class="card mt-4 response-card">
+        <p class="error-text">@_responseBody</p>
     </div>
 }

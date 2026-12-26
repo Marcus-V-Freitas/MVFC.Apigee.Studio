@@ -6,7 +6,7 @@ namespace MVFC.Apigee.Studio.Blazor.Services;
 /// </summary>
 public sealed class SessionStateService
 {
-    private readonly Dictionary<string, object?> _store = [];
+    private readonly Dictionary<string, object?> _store = [with(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
     /// Event triggered when the session state changes.
