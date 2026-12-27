@@ -15,6 +15,7 @@ obj/
 
 ## Publish
 publish/
+artifacts/
 
 ## Runtime
 *.zip

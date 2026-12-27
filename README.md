@@ -59,7 +59,7 @@ In **Policy Trace → HTTP Client**, the panel on the right lists the saved requ
 *   **Organize**: the `⋯` menu of each item (or the right mouse button) creates folders and subfolders at any depth, renames, moves and deletes. Deleting a folder also deletes its subfolders and requests.
 
 ### Where collections are stored
-By default, everything is in `.http-collections.json`, at the root of `WorkspacesRoot`. Each collection can instead have a file of its own in any folder of the machine where the Studio runs:
+By default, everything is in `.http-collections.json`, at the root of the workspaces folder. Each collection can instead have a file of its own in any folder of the machine where the Studio runs:
 
 *   **When creating**: click `+` and then **Escolher...** to pick or type the folder. Use full paths, such as `C:\Projects\collections` or `/home/you/collections`; `~` is the user folder. A missing folder is created.
 *   **Later**: `⋯` → **Mudar local...** moves the collection, and **Voltar ao local padrão** brings it back.
@@ -67,7 +67,7 @@ By default, everything is in `.http-collections.json`, at the root of `Workspace
 
 **Remover da lista** never deletes a file you placed elsewhere. Deleting a collection kept in the default place deletes its requests. If a file is missing, for example on a disconnected drive, only that collection becomes unavailable.
 
-The files have the same format on Windows, Linux and macOS. Collections kept inside `WorkspacesRoot` are linked by relative path, so the whole folder can be moved to another machine; the others must be opened again there.
+The files have the same format on Windows, Linux and macOS. Collections kept inside the workspaces folder are linked by relative path, so the whole folder can be moved to another machine; the others must be opened again there.
 
 ### Variables and secrets
 Write `{{NAME}}` in the URL, headers or body, for example `Bearer {{API_TOKEN}}`, and define the value in the Studio, as in Postman:
@@ -164,18 +164,38 @@ dotnet run
 
 Then open http://localhost:5000.
 
+### Portable Desktop App
+From the repository root:
+```bash
+dotnet publish src/MVFC.Apigee.Studio.Blazor -p:PublishProfile=Desktop
+```
+
+The app goes to `publish/<system>`, such as `publish/win-x64`, with everything it needs, including .NET. In Visual Studio, choose the **Desktop** profile under **Publish**. To publish for another system, add `-r` with `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` or `osx-arm64`. Without the profile, the property that turns the desktop app on is `-p:DesktopPublish=true`.
+
+Your choices, such as the workspaces folder, are not in it, so it can be shared. Run `MVFC.Apigee.Studio.Blazor.exe` (on Linux and macOS, `./MVFC.Apigee.Studio.Blazor`; if the file came from Windows, run `chmod +x` first).
+
+*   **Start**: the default browser opens when the server is ready, on a free port and only on this machine. To choose the address, set `ASPNETCORE_URLS`. On Windows there is no console window.
+*   **Single instance**: running it again opens the Studio that is already running.
+*   **End**: the Studio ends 10 seconds after its last tab is closed. Reloading the page or opening another tab in that time cancels it. The emulator container keeps running.
+*   **Limits**: the server only notices that the connection ended, not the reason. If the browser suspends the tab or the computer sleeps, the Studio may end with the tab still open; just run it again. If the browser never connects, the Studio keeps running: run it again to open the browser, or end the process.
+*   **Conventional server**: set `Desktop:Enabled` to `false` in `appsettings.json`, or run with `--Desktop:Enabled=false`. The browser does not open and the Studio does not end by itself. `dotnet run` and a publish without `DesktopPublish` already work this way; `Desktop:Enabled=true` turns the desktop mode on in them.
+*   **It does not open?** See `startup-error.log` in `%LOCALAPPDATA%\MVFC.Apigee.Studio` (Linux: `~/.local/share/MVFC.Apigee.Studio`; macOS: `~/Library/Application Support/MVFC.Apigee.Studio`). On Windows, errors also go to the Event Viewer, under Application, source `.NET Runtime`.
+
+### Workspaces Folder
+The workspaces and the HTTP Client collections are in `apigee-workspaces`, in the user folder. To use another folder, click **Escolher pasta** on the Workspaces page. The choice is kept for the next executions in `settings.json`, in the data folder of your user (`%LOCALAPPDATA%\MVFC.Apigee.Studio` on Windows), so it also survives updates. Changing the folder does not move what is in the current one. The `WorkspacesRoot` environment variable, when defined, comes first.
+
 ### Configuration
 Settings in `src/MVFC.Apigee.Studio.Blazor/appsettings.json`:
 
 | Key | Purpose |
 | :--- | :--- |
-| `WorkspacesRoot` | Folder that holds the workspaces and the HTTP Client collections. **Change it to a folder on your machine.** When empty, or when it is a Windows path on another system, uses `apigee-workspaces` in the user folder |
 | `ApigeeEmulator:BaseUrl` | Emulator management address (default `http://localhost:8080`) |
 | `ApigeeEmulator:Port` | Local port published for the management API (default `8080`); must match `BaseUrl` |
 | `ApigeeEmulator:Image` | Docker image suggested on the Emulator page |
 | `ApigeeEmulator:StartupTimeoutSeconds` | How long to wait for the emulator after a start (default `120`) |
 | `EmulatorRuntime:BaseUrl` | Address of the deployed proxies, suggested by the HTTP Client (default `http://localhost:8998`) |
 | `ApigeeTemplates:DefaultTargetUrl` | Target URL of newly created proxies |
+| `Desktop:Enabled` | Opens the browser and ends with the last tab (default `true` only in the portable app) |
 
 ### Tests
 From the repository root:

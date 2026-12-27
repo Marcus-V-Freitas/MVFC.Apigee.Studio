@@ -59,7 +59,7 @@ Em **Policy Trace → HTTP Client**, o painel à direita lista as requisições 
 *   **Organizar**: o menu `⋯` de cada item (ou o botão direito do mouse) cria pastas e subpastas em qualquer nível, renomeia, move e exclui. Excluir uma pasta também exclui as subpastas e requisições dela.
 
 ### Onde as coleções ficam
-Por padrão, tudo fica em `.http-collections.json`, na raiz do `WorkspacesRoot`. Cada coleção também pode ter um arquivo próprio em qualquer pasta da máquina onde o Studio roda:
+Por padrão, tudo fica em `.http-collections.json`, na raiz da pasta dos workspaces. Cada coleção também pode ter um arquivo próprio em qualquer pasta da máquina onde o Studio roda:
 
 *   **Ao criar**: clique em `+` e em **Escolher...** para selecionar ou digitar a pasta. Use caminhos completos, como `C:\Projetos\colecoes` ou `/home/voce/colecoes`; `~` é a pasta do usuário. Se a pasta não existir, ela é criada.
 *   **Depois**: `⋯` → **Mudar local...** move a coleção, e **Voltar ao local padrão** a traz de volta.
@@ -67,7 +67,7 @@ Por padrão, tudo fica em `.http-collections.json`, na raiz do `WorkspacesRoot`.
 
 **Remover da lista** nunca apaga um arquivo que você colocou em outro lugar. Excluir uma coleção guardada no local padrão apaga as requisições dela. Se um arquivo não for encontrado, por exemplo em um disco desconectado, só aquela coleção fica indisponível.
 
-Os arquivos têm o mesmo formato no Windows, Linux e macOS. Coleções dentro do `WorkspacesRoot` são ligadas por caminho relativo, então a pasta inteira pode ir para outra máquina; as demais precisam ser abertas de novo lá.
+Os arquivos têm o mesmo formato no Windows, Linux e macOS. Coleções dentro da pasta dos workspaces são ligadas por caminho relativo, então a pasta inteira pode ir para outra máquina; as demais precisam ser abertas de novo lá.
 
 ### Variáveis e segredos
 Escreva `{{NOME}}` na URL, nos headers ou no body, por exemplo `Bearer {{API_TOKEN}}`, e defina o valor no Studio, como no Postman:
@@ -164,18 +164,38 @@ dotnet run
 
 Depois, abra http://localhost:5000.
 
+### Aplicativo Desktop Portátil
+Na raiz do repositório:
+```bash
+dotnet publish src/MVFC.Apigee.Studio.Blazor -p:PublishProfile=Desktop
+```
+
+O aplicativo vai para `publish/<sistema>`, como `publish/win-x64`, com tudo de que precisa, inclusive o .NET. No Visual Studio, escolha o perfil **Desktop** em **Publicar**. Para publicar para outro sistema, acrescente `-r` com `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` ou `osx-arm64`. Sem o perfil, a propriedade que liga o aplicativo desktop é `-p:DesktopPublish=true`.
+
+As suas escolhas, como a pasta dos workspaces, não ficam nela, então pode ser compartilhada. Execute `MVFC.Apigee.Studio.Blazor.exe` (no Linux e no macOS, `./MVFC.Apigee.Studio.Blazor`; se o arquivo veio do Windows, rode `chmod +x` antes).
+
+*   **Início**: o navegador padrão abre quando o servidor está pronto, em uma porta livre e só nesta máquina. Para escolher o endereço, defina `ASPNETCORE_URLS`. No Windows, não há janela de console.
+*   **Instância única**: executar de novo abre o Studio que já está rodando.
+*   **Encerramento**: o Studio encerra 10 segundos após o fechamento da última guia. Recarregar a página ou abrir outra guia nesse tempo cancela. O container do emulador continua rodando.
+*   **Limitações**: o servidor só percebe que a conexão terminou, não o motivo. Se o navegador suspender a guia ou o computador dormir, o Studio pode encerrar com a guia ainda aberta; basta executar de novo. Se o navegador nunca conectar, o Studio continua ativo: execute de novo para abrir o navegador ou encerre o processo.
+*   **Servidor convencional**: defina `Desktop:Enabled` como `false` no `appsettings.json` ou execute com `--Desktop:Enabled=false`. O navegador não abre e o Studio não encerra sozinho. `dotnet run` e a publicação sem `DesktopPublish` já funcionam assim; `Desktop:Enabled=true` liga o modo desktop neles.
+*   **Não abriu?** Veja `startup-error.log` em `%LOCALAPPDATA%\MVFC.Apigee.Studio` (Linux: `~/.local/share/MVFC.Apigee.Studio`; macOS: `~/Library/Application Support/MVFC.Apigee.Studio`). No Windows, os erros também vão para o Visualizador de Eventos, em Aplicativo, origem `.NET Runtime`.
+
+### Pasta dos Workspaces
+Os workspaces e as coleções do HTTP Client ficam em `apigee-workspaces`, na pasta do usuário. Para usar outra, clique em **Escolher pasta** na página Workspaces. A escolha vale para as próximas aberturas e fica em `settings.json`, na pasta de dados do seu usuário (`%LOCALAPPDATA%\MVFC.Apigee.Studio` no Windows), então também sobrevive a atualizações. Mudar a pasta não move o que está na atual. A variável de ambiente `WorkspacesRoot`, quando definida, tem prioridade.
+
 ### Configuração
 Opções em `src/MVFC.Apigee.Studio.Blazor/appsettings.json`:
 
 | Chave | Finalidade |
 | :--- | :--- |
-| `WorkspacesRoot` | Pasta onde ficam os workspaces e as coleções do HTTP Client. **Troque por uma pasta da sua máquina.** Se vazia, ou se for um caminho do Windows em outro sistema, usa `apigee-workspaces` na pasta do usuário |
 | `ApigeeEmulator:BaseUrl` | Endereço de gerenciamento do emulador (padrão `http://localhost:8080`) |
 | `ApigeeEmulator:Port` | Porta local publicada para a API de gerenciamento (padrão `8080`); deve coincidir com `BaseUrl` |
 | `ApigeeEmulator:Image` | Imagem Docker sugerida na página Emulator |
 | `ApigeeEmulator:StartupTimeoutSeconds` | Quanto tempo esperar pelo emulador após um start (padrão `120`) |
 | `EmulatorRuntime:BaseUrl` | Endereço dos proxies implantados, sugerido pelo HTTP Client (padrão `http://localhost:8998`) |
 | `ApigeeTemplates:DefaultTargetUrl` | URL de target dos proxies recém-criados |
+| `Desktop:Enabled` | Abre o navegador e encerra com a última guia (padrão `true` só no aplicativo portátil) |
 
 ### Testes
 Na raiz do repositório:

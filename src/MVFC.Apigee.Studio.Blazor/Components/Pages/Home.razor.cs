@@ -55,6 +55,12 @@ public partial class Home : ComponentBase
     public required IFolderBrowser Folders { get; set; }
 
     /// <summary>
+    /// Choices kept for the next executions.
+    /// </summary>
+    [Inject]
+    public required UserSettings Settings { get; set; }
+
+    /// <summary>
     /// Toast notification service.
     /// </summary>
     [Inject]
@@ -64,6 +70,11 @@ public partial class Home : ComponentBase
     /// The global directory path where new workspaces are created.
     /// </summary>
     private string _workspacesRoot = string.Empty;
+
+    /// <summary>
+    /// Indicates if the folder of the workspaces is being chosen.
+    /// </summary>
+    private bool _choosingRoot;
 
     /// <summary>
     /// Use case for creating a new workspace with optional proxies and custom path.
@@ -81,39 +92,21 @@ public partial class Home : ComponentBase
     }
 
     /// <summary>
-    /// Saves the global workspaces root path to appsettings.json.
+    /// Changes the folder of the workspaces, also for the next executions.
     /// </summary>
-    private async Task SaveWorkspacesRoot()
+    private async Task ChangeWorkspacesRoot(string folder)
     {
         try
         {
-            var appSettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "appsettings.json");
-            JsonObject root;
-
-            if (File.Exists(appSettingsPath))
-            {
-                var json = await File.ReadAllTextAsync(appSettingsPath);
-                root = JsonNode.Parse(json) as JsonObject ?? [];
-            }
-            else
-            {
-                root = [];
-            }
-
-            root["WorkspacesRoot"] = _workspacesRoot;
-
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            await File.WriteAllTextAsync(appSettingsPath, root.ToJsonString(options));
-
-            // Wait briefly for IConfiguration file watcher to catch the change
-            await Task.Delay(500);
-
-            Toast.ShowSuccess("Pasta raiz atualizada com sucesso!");
+            await Settings.SaveWorkspacesRootAsync(folder);
+            _choosingRoot = false;
+            _workspacesRoot = Folders.WorkspacesFolder;
             _workspaces = [.. WorkspaceRepo.ListAll()];
+            Toast.ShowSuccess("Pasta dos workspaces atualizada.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            Toast.ShowError("Erro ao salvar a pasta: " + ex.Message);
+            Toast.ShowError("Erro ao mudar a pasta: " + ex.Message);
         }
     }
 

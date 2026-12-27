@@ -1,10 +1,29 @@
 using Microsoft.AspNetCore.DataProtection;
+using MVFC.Apigee.Studio.Blazor.Desktop;
 
 /// <summary>
 /// Entry point for the MVFC.Apigee.Studio Blazor application.
 /// Configures services, middleware, and application pipeline.
 /// </summary>
-var builder = WebApplication.CreateBuilder(args);
+if (DesktopMode.IsDesktopBuild)
+    AppDomain.CurrentDomain.UnhandledException += (_, e) => DesktopStartupLog.Write(UserSettings.DataFolder, e.ExceptionObject);
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // A shortcut may start the application from any folder.
+    ContentRootPath = DesktopMode.IsDesktopBuild ? AppContext.BaseDirectory : null,
+});
+
+builder.Services.AddSingleton(new UserSettings(builder.Configuration, UserSettings.DataFolder));
+
+var isDesktop = DesktopMode.IsEnabled(builder.Configuration, DesktopMode.IsDesktopBuild);
+using var instance = isDesktop ? await DesktopMode.AcquireInstanceAsync() : null;
+if (isDesktop && instance is null)
+    return;
+
+if (isDesktop)
+    builder.AddDesktop();
 
 /// <summary>
 /// Adds Blazor server-side components and infrastructure services.
@@ -80,5 +99,8 @@ app.UseAntiforgery();
 /// Maps the root Blazor component and enables interactive server render mode.
 /// </summary>
 app.MapRazorComponents<MVFC.Apigee.Studio.Blazor.Components.App>().AddInteractiveServerRenderMode();
+
+if (instance is not null)
+    app.UseDesktop(instance, UserSettings.DataFolder, DesktopMode.OpenBrowser);
 
 await app.RunAsync();

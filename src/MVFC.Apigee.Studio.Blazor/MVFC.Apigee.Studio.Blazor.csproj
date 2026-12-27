@@ -4,6 +4,20 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <!-- The profile itself is read too late to change OutputType. -->
+    <DesktopPublish Condition="'$(DesktopPublish)' == '' And '$([System.IO.Path]::GetFileNameWithoutExtension($(PublishProfile)))' == 'Desktop'">true</DesktopPublish>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(DesktopPublish)' == 'true'">
+    <_IsWindowsTarget Condition="$(RuntimeIdentifier.StartsWith('win')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))">true</_IsWindowsTarget>
+    <OutputType Condition="'$(_IsWindowsTarget)' == 'true'">WinExe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(DesktopPublish)' == 'true'">
+    <RuntimeHostConfigurationOption Include="MVFC.Apigee.Studio.Desktop" Value="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="MVFC.Apigee.Studio.Tests" />
   </ItemGroup>
